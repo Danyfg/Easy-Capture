@@ -1,0 +1,3 @@
+# Dependencias solo para compilar el ejecutable con PyInstaller
+-r requirements.txt
+pyinstaller>=6.22.3

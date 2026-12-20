@@ -1,0 +1,12 @@
+# Bytecode y cachés de Python
+__pycache__/
+*.py[cod]
+
+# Artefactos de compilación de PyInstaller (el ejecutable final queda en dist/)
+build/
+dist/
+*.egg-info/
+
+# Entornos virtuales
+.venv/
+venv/

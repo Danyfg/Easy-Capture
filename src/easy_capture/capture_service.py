@@ -1,0 +1,277 @@
+"""Orquestación de capturas: obtener la imagen, guardarla, portapapeles e historial."""
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image
+
+from . import browser, config, paths, screen_capture, winapi
+from .browser import BrowserError
+from .screen_capture import DesktopShot
+
+_OWN_DESKTOP_CLASSES = {"progman", "workerw", "shell_traywnd", "shell_secondarytraywnd"}
+
+
+@dataclass
+class CaptureOutcome:
+    ok: bool
+    kind: str
+    label: str = ""
+    path: str = ""
+    width: int = 0
+    height: int = 0
+    clip: bool = False
+    error: str = ""
+    code: str = ""
+    hint: str = ""
+    url: str = ""
+    title: str = ""
+    method: str = ""
+    warning: str = ""
+    elapsed: float = 0.0
+
+    @property
+    def filename(self) -> str:
+        return os.path.basename(self.path) if self.path else ""
+
+    def to_history(self) -> dict:
+        return {
+            "path": self.path,
+            "kind": self.kind,
+            "label": self.label or config.KIND_LABELS.get(self.kind, "Captura"),
+            "width": self.width,
+            "height": self.height,
+            "created": time.time(),
+            "url": self.url,
+            "title": self.title,
+            "method": self.method,
+        }
+
+
+def _fail(kind: str, message: str, code: str, hint: str = "") -> CaptureOutcome:
+    return CaptureOutcome(
+        ok=False, kind=kind, label=config.KIND_LABELS.get(kind, "Captura"),
+        error=message, code=code, hint=hint,
+    )
+
+
+def resolve_active_target(own_pids: set[int], exclude_hwnds: set[int] | None = None) -> tuple[int, int] | None:
+    """Devuelve (hwnd, pid) de la ventana «activa» que no sea de Easy Capture.
+
+    Si el primer plano es de otra aplicación, se usa esa ventana. Si el primer
+    plano es nuestro (o el escritorio), se toma la primera ventana de otra
+    aplicación en el orden Z.
+    """
+    exclude_hwnds = exclude_hwnds or set()
+    fg = winapi.get_foreground_window()
+    if fg and fg not in exclude_hwnds:
+        pid = winapi.get_window_pid(fg)
+        cls = winapi.get_class_name(fg).lower()
+        if pid not in own_pids and winapi.is_window_visible(fg) and not winapi.is_window_minimized(fg):
+            if cls in _OWN_DESKTOP_CLASSES:
+                return winapi.find_target_window(own_pids, exclude_hwnds)
+            return (fg, pid)
+    return winapi.find_target_window(own_pids, exclude_hwnds)
+
+
+def _save_image(image: Image.Image, settings: config.Settings, kind: str, log=None) -> tuple[str, str, str]:
+    """Guarda la imagen en disco. Devuelve (ruta, error, aviso)."""
+    if image.mode not in ("RGB", "RGBA"):
+        image = image.convert("RGB")
+    target_dir = Path(settings.output_dir)
+    error = ""
+    warning = ""
+    path: Path | None = None
+    try:
+        path = config.build_capture_path(target_dir, kind)
+        image.save(str(path), "PNG")
+    except Exception as exc:
+        error = str(exc)
+        log and log(f"save failed in {target_dir}: {exc}")
+        # Plan B: carpeta predeterminada
+        try:
+            fallback = paths.default_output_dir()
+            path = config.build_capture_path(fallback, kind)
+            image.save(str(path), "PNG")
+            warning = (
+                f"No se pudo guardar en la carpeta configurada; la captura se guardó en {fallback}."
+            )
+            error = ""
+        except Exception as exc2:
+            return "", f"No se pudo guardar la captura: {exc2}", ""
+    return str(path), error, warning
+
+
+def _finalize(
+    image: Image.Image,
+    kind: str,
+    settings: config.Settings,
+    *,
+    url: str = "",
+    title: str = "",
+    method: str = "",
+    log=None,
+) -> CaptureOutcome:
+    t0 = time.perf_counter()
+    label = config.KIND_LABELS.get(kind, "Captura")
+    path, save_error, warning = _save_image(image, settings, kind, log=log)
+    clip = False
+    if settings.copy_to_clipboard:
+        try:
+            clip = winapi.set_clipboard_image(image)
+        except Exception:
+            clip = False
+    if not path:
+        out = _fail(kind, save_error, "save_failed")
+        out.clip = clip
+        out.width, out.height = image.size
+        out.elapsed = time.perf_counter() - t0
+        return out
+    outcome = CaptureOutcome(
+        ok=True, kind=kind, label=label, path=path,
+        width=image.width, height=image.height, clip=clip,
+        url=url, title=title, method=method, warning=warning,
+    )
+    try:
+        config.add_history_entry(outcome.to_history())
+    except Exception:
+        pass
+    outcome.elapsed = time.perf_counter() - t0
+    return outcome
+
+
+# --- Capturas ---------------------------------------------------------------
+def capture_fullscreen(settings: config.Settings, log=None) -> CaptureOutcome:
+    """Captura todas las pantallas (o solo la del cursor según los ajustes)."""
+    try:
+        shot = screen_capture.capture_desktop()
+    except Exception as exc:
+        return _fail("fullscreen", f"No se pudo capturar la pantalla: {exc}", "capture_failed")
+    if settings.all_monitors:
+        image = shot.image
+    else:
+        monitor = winapi.monitor_at_point(*winapi.get_cursor_pos())
+        image = shot.crop_physical(monitor.rect)
+    return _finalize(image, "fullscreen", settings, log=log)
+
+
+def capture_region(settings: config.Settings, region: tuple[int, int, int, int], shot: DesktopShot) -> CaptureOutcome:
+    """Recorta la región (coordenadas físicas globales) de una captura del escritorio."""
+    l, t, r, b = (int(round(v)) for v in region)
+    if r - l < 2 or b - t < 2:
+        return _fail("region", "La región seleccionada es demasiado pequeña.", "region_too_small")
+    image = shot.crop_physical((l, t, r, b))
+    return _finalize(image, "region", settings)
+
+
+def capture_active_window(
+    settings: config.Settings,
+    own_pids: set[int],
+    exclude_hwnds: set[int] | None = None,
+    log=None,
+) -> CaptureOutcome:
+    """Captura la ventana que está en primer plano (sin sombras)."""
+    target = resolve_active_target(own_pids, exclude_hwnds)
+    if not target:
+        return _fail("window", "No hay ninguna ventana activa que capturar.", "no_window")
+    hwnd, _pid = target
+    title = winapi.get_window_title(hwnd)
+    try:
+        shot = screen_capture.capture_desktop()
+    except Exception as exc:
+        return _fail("window", f"No se pudo capturar la pantalla: {exc}", "capture_failed")
+    image = screen_capture.capture_window(shot, hwnd)
+    if image is None:
+        return _fail(
+            "window",
+            "La ventana activa está minimizada o fuera de la pantalla.",
+            "window_not_visible",
+            hint="Restaura la ventana y vuelve a intentarlo.",
+        )
+    return _finalize(image, "window", settings, title=title, log=log)
+
+
+def capture_browser_page(
+    settings: config.Settings,
+    own_pids: set[int],
+    exclude_hwnds: set[int] | None = None,
+    log=None,
+) -> CaptureOutcome:
+    """Captura la página completa del navegador que está en primer plano."""
+    t0 = time.perf_counter()
+    target = resolve_active_target(own_pids, exclude_hwnds)
+    if not target:
+        out = _fail(
+            "browser_page",
+            "No hay ningún navegador en primer plano.",
+            "not_browser",
+            hint="Abre la página en tu navegador, deja su ventana delante y vuelve a intentarlo.",
+        )
+        out.elapsed = time.perf_counter() - t0
+        return out
+    hwnd, pid = target
+    try:
+        result, bw = browser.capture_browser_page(hwnd, pid, settings, log=log)
+    except BrowserError as exc:
+        log and log(f"browser error: {exc.code}: {exc}")
+        out = _fail("browser_page", str(exc), exc.code, hint=exc.hint)
+        out.elapsed = time.perf_counter() - t0
+        return out
+    except Exception as exc:  # error inesperado
+        log and log(f"browser unexpected error: {exc!r}")
+        out = _fail("browser_page", f"No se pudo capturar la página: {exc}", "unexpected")
+        out.elapsed = time.perf_counter() - t0
+        return out
+    out = _finalize(
+        result.image,
+        "browser_page",
+        settings,
+        url=result.url or bw.url,
+        title=result.title or bw.title,
+        method=result.method,
+        log=log,
+    )
+    if result.truncated:
+        out.warning = "La página era tan grande que la captura se limitó a 16000 px."
+    out.elapsed = time.perf_counter() - t0
+    return out
+
+
+def capture_from_request(
+    kind: str,
+    settings: config.Settings,
+    own_pids: set[int],
+    *,
+    region: tuple[int, int, int, int] | None = None,
+    shot: DesktopShot | None = None,
+    exclude_hwnds: set[int] | None = None,
+    log=None,
+) -> CaptureOutcome:
+    """Punto de entrada único para el controlador de la interfaz."""
+    if kind == "fullscreen":
+        return capture_fullscreen(settings, log=log)
+    if kind == "region":
+        if region is None or shot is None:
+            return _fail("region", "No se seleccionó ninguna región.", "region_too_small")
+        return capture_region(settings, region, shot)
+    if kind == "window":
+        return capture_active_window(settings, own_pids, exclude_hwnds, log=log)
+    if kind == "browser_page":
+        return capture_browser_page(settings, own_pids, exclude_hwnds, log=log)
+    return _fail(kind, f"Tipo de captura desconocido: {kind}", "bad_kind")
+
+
+# --- Historial --------------------------------------------------------------
+def remove_capture(path: str, delete_file: bool = True) -> list[dict]:
+    """Elimina una captura del historial y, si se pide, del disco."""
+    items = [e for e in config.load_history() if e.get("path") != path]
+    config.save_history(items)
+    if delete_file:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    return items

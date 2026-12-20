@@ -1,0 +1,138 @@
+"""Autodiagnóstico de Easy Capture (`EasyCapture.exe --selftest`).
+
+Comprueba, sin abrir la ventana principal, que los componentes internos funcionan:
+recursos empaquetados, carpetas, portapapeles, captura de pantalla, UI Automation,
+dependencias y navegadores disponibles. Devuelve 0 si todo es correcto.
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+
+def run_selftest() -> int:
+    from . import __version__, browser, paths, winapi
+
+    ok = True
+
+    def good(name: str, detail: str = "") -> None:
+        print(f"[OK]    {name}" + (f": {detail}" if detail else ""), flush=True)
+
+    def bad(name: str, detail: str = "") -> None:
+        nonlocal ok
+        ok = False
+        print(f"[FALLO] {name}" + (f": {detail}" if detail else ""), flush=True)
+
+    print(f"Easy Capture {__version__} — autodiagnóstico")
+    print(f"  Ejecutable: {sys.executable}")
+    print(f"  Empaquetado: {'sí' if paths.is_frozen() else 'no'} · Python {sys.version.split()[0]}")
+    print()
+
+    # 1) Recursos empaquetados (icono, logotipo, sonido)
+    recursos = (
+        ("icono", paths.app_icon_path()),
+        ("logotipo", paths.app_logo_path()),
+        ("sonido", paths.resource_path("assets", "shutter.wav")),
+    )
+    for label, p in recursos:
+        try:
+            if p.is_file() and p.stat().st_size > 0:
+                good(f"Recurso: {label}", str(p))
+            else:
+                bad(f"Recurso: {label}", f"no encontrado en {p}")
+        except Exception as exc:
+            bad(f"Recurso: {label}", repr(exc))
+
+    # 2) Carpetas de configuración y capturas
+    try:
+        cfg_dir = paths.config_dir()
+        probe = cfg_dir / ".selftest.tmp"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        good("Carpeta de configuración", str(cfg_dir))
+    except Exception as exc:
+        bad("Carpeta de configuración", repr(exc))
+    try:
+        out_dir = paths.default_output_dir()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        good("Carpeta de capturas predeterminada", str(out_dir))
+    except Exception as exc:
+        bad("Carpeta de capturas predeterminada", repr(exc))
+
+    # 3) Captura de pantalla (GDI)
+    try:
+        from . import screen_capture
+
+        shot = screen_capture.capture_desktop()
+        if shot.image.width > 0 and shot.image.height > 0:
+            good("Captura de pantalla (GDI)", f"escritorio virtual {shot.image.width}×{shot.image.height}")
+        else:
+            bad("Captura de pantalla (GDI)", "imagen vacía")
+    except Exception as exc:
+        bad("Captura de pantalla (GDI)", repr(exc))
+
+    # 4) Portapapeles (copia y lectura de una imagen pequeña)
+    try:
+        from PIL import Image, ImageGrab
+
+        probe_img = Image.new("RGB", (32, 24), (20, 40, 80))
+        if winapi.set_clipboard_image(probe_img):
+            got = ImageGrab.grabclipboard()
+            if got is not None and tuple(getattr(got, "size", ())) == (32, 24):
+                good("Portapapeles (imagen)", "copia y lectura correctas")
+            else:
+                bad("Portapapeles (imagen)", "no se pudo leer la imagen copiada")
+        else:
+            bad("Portapapeles (imagen)", "no se pudo abrir el portapapeles (¿sesión de Windows bloqueada?)")
+    except Exception as exc:
+        bad("Portapapeles (imagen)", repr(exc))
+
+    # 5) UI Automation + comtypes (lectura de la URL del navegador)
+    try:
+        import uiautomation as auto
+
+        root = auto.GetRootControl()
+        _ = root.ControlTypeName
+        children = root.GetChildren()
+        good("UI Automation (comtypes)", f"escritorio con {len(children)} ventanas de nivel superior")
+    except Exception as exc:
+        bad("UI Automation (comtypes)", repr(exc))
+
+    # 6) Bibliotecas de captura de página (CDP) y utilidades
+    try:
+        import websocket
+
+        good("websocket-client (CDP)", str(getattr(websocket, "__version__", "")))
+    except Exception as exc:
+        bad("websocket-client (CDP)", repr(exc))
+    try:
+        import psutil
+
+        good("psutil", str(psutil.__version__))
+    except Exception as exc:
+        bad("psutil", repr(exc))
+    try:
+        from PIL import __version__ as pil_version
+
+        good("Pillow", str(pil_version))
+    except Exception as exc:
+        bad("Pillow", repr(exc))
+
+    # 7) Navegadores instalados y navegador para el modo captura
+    try:
+        installed = browser.installed_browsers()
+        if installed:
+            good("Navegadores detectados", ", ".join(f"{k} ({os.path.basename(v)})" for k, v in installed.items()))
+        else:
+            bad("Navegadores detectados", "no se encontró ningún navegador compatible")
+    except Exception as exc:
+        bad("Navegadores detectados", repr(exc))
+    try:
+        bt, exe = browser.pick_capture_browser("auto")
+        good("Navegador para modo captura", f"{bt.name} ({exe})")
+    except Exception as exc:
+        bad("Navegador para modo captura", str(exc))
+
+    print()
+    print("Resultado:", "todo correcto." if ok else "se encontraron problemas (revisa las líneas [FALLO]).")
+    return 0 if ok else 1

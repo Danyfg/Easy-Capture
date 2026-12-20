@@ -1,0 +1,747 @@
+"""Aplicación Easy Capture: controlador principal (ventana, bandeja, atajos, capturas)."""
+from __future__ import annotations
+
+import getpass
+import os
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QFont, QGuiApplication, QIcon, QKeySequence
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QSystemTrayIcon
+
+from . import APP_ID, APP_NAME, __version__, browser, capture_service, config, paths, sound, winapi
+from .capture_service import CaptureOutcome
+from .hotkeys import HotkeyManager
+from .ui import icons as ui_icons
+from .ui import theme
+from .ui.editor import EditorWindow, _send_to_recycle_bin
+from .ui.main_window import MainWindow
+from .ui.overlay import RegionSelector
+from .ui.settings_dialog import SettingsDialog
+from .ui.toast import ToastManager
+
+CAPTURE_KINDS = ("browser_page", "region", "fullscreen", "window")
+_CAPTURE_ALIASES = {
+    "page": "browser_page", "pagina": "browser_page", "browser": "browser_page", "browser_page": "browser_page",
+    "fullpage": "browser_page",
+    "region": "region", "región": "region",
+    "screen": "fullscreen", "fullscreen": "fullscreen", "pantalla": "fullscreen",
+    "window": "window", "ventana": "window",
+}
+
+_DEBUG_LOG = os.environ.get("EASY_CAPTURE_LOG", "")
+
+
+def _log(*parts) -> None:
+    if not _DEBUG_LOG:
+        return
+    try:
+        with open(_DEBUG_LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"[{time.strftime('%H:%M:%S')}] " + " ".join(str(p) for p in parts) + "\n")
+    except Exception:
+        pass
+
+
+def _server_name() -> str:
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = "user"
+    safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in user)
+    return f"{APP_ID}-{safe}"
+
+
+class EasyCaptureApp(QObject):
+    capture_finished = Signal(object)
+    mode_launched = Signal(object, str, str)
+
+    def __init__(self, qapp: QApplication, minimized: bool = False, capture_on_start: str = ""):
+        super().__init__()
+        self.qapp = qapp
+        self.settings: config.Settings = config.load_settings()
+        self.quitting = False
+        self._busy = False
+        self._main_was_visible = False
+        self._tray_hint_shown = False
+        self._editors: dict[str, EditorWindow] = {}
+        self._mode_loading = False
+        self._pending_kind: str | None = None
+        self._countdown_left = 0
+        self._start_minimized = minimized
+        self._capture_on_start = capture_on_start
+        self.hotkey_failures: dict[str, str] = {}
+        self._server: QLocalServer | None = None
+        self._tray: QSystemTrayIcon | None = None
+        self._tray_menu: QMenu | None = None
+        self._tray_mode_action: QAction | None = None
+
+        # Icono de la aplicación
+        icon_path = paths.app_icon_path()
+        if icon_path.is_file():
+            self.app_icon = QIcon(str(icon_path))
+        else:
+            self.app_icon = QIcon(ui_icons.app_logo(64, 2.0))
+        qapp.setWindowIcon(self.app_icon)
+
+        # Componentes
+        self.toasts = ToastManager(self)
+        self.region_selector = RegionSelector(self)
+        self.window = MainWindow(self)
+        self.window.setWindowIcon(self.app_icon)
+        self.window.closed_to_tray.connect(self._on_closed_to_tray)
+
+        self._countdown_timer = QTimer(self)
+        self._countdown_timer.setInterval(1000)
+        self._countdown_timer.timeout.connect(self._countdown_tick)
+
+        self._mode_timer = QTimer(self)
+        self._mode_timer.setInterval(5000)
+        self._mode_timer.timeout.connect(self._poll_mode_state)
+
+        self._tray = self._build_tray()
+
+        self.hotkeys = HotkeyManager(self)
+        self.hotkeys.activated.connect(self._on_hotkey)
+        self.capture_finished.connect(self._on_capture_finished)
+        self.mode_launched.connect(self._on_mode_launched)
+
+        self.register_hotkeys(update_ui=False)
+        self.window.refresh(self.settings, self.hotkey_failures)
+        self.window.set_recent(config.load_history())
+        self._refresh_mode_state()
+        self._mode_timer.start()
+
+    # --- bandeja del sistema ---------------------------------------------------
+    def _build_tray(self) -> QSystemTrayIcon | None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return None
+        tray = QSystemTrayIcon(self.app_icon, self)
+        tray.setToolTip("Easy Capture — capturas y páginas completas")
+        menu = QMenu()
+        act_open = menu.addAction(ui_icons.icon("camera", "#DCE3F5", 16), "Abrir Easy Capture")
+        act_open.triggered.connect(self.show_window)
+        menu.addSeparator()
+        for kind, label, icon_name in (
+            ("browser_page", "Capturar página completa", "page"),
+            ("region", "Capturar región", "region"),
+            ("fullscreen", "Capturar pantalla completa", "screen"),
+            ("window", "Capturar ventana activa", "window"),
+        ):
+            act = menu.addAction(ui_icons.icon(icon_name, "#DCE3F5", 16), label)
+            act.triggered.connect(lambda _=False, k=kind: self.request_capture(k))
+        menu.addSeparator()
+        self._tray_mode_action = menu.addAction(ui_icons.icon("sparkle", "#C9D5FF", 16), "Abrir modo captura")
+        self._tray_mode_action.triggered.connect(self.open_capture_browser)
+        act_folder = menu.addAction(ui_icons.icon("folder", "#DCE3F5", 16), "Abrir carpeta de capturas")
+        act_folder.triggered.connect(self.open_folder)
+        act_settings = menu.addAction(ui_icons.icon("settings", "#DCE3F5", 16), "Ajustes…")
+        act_settings.triggered.connect(self.open_settings)
+        menu.addSeparator()
+        act_quit = menu.addAction(ui_icons.icon("close", "#DCE3F5", 16), "Salir")
+        act_quit.triggered.connect(self.quit_app)
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        self._tray_menu = menu
+        return tray
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            if self.window.isVisible() and not self.window.isMinimized():
+                self.window.hide()
+            else:
+                self.show_window()
+
+    def _on_closed_to_tray(self) -> None:
+        if self._tray is not None and not self._tray_hint_shown:
+            self._tray_hint_shown = True
+            try:
+                self._tray.showMessage(
+                    "Easy Capture sigue activo",
+                    "Puedes capturar en cualquier momento con los atajos de teclado o desde este icono.",
+                    self.app_icon, 4000,
+                )
+            except Exception:
+                pass
+
+    # --- ventana principal -------------------------------------------------------
+    def show_window(self) -> None:
+        if self.window.isMinimized():
+            self.window.showNormal()
+        self.window.show()
+        self.window.raise_()
+        self.window.activateWindow()
+        self._refresh_mode_state()
+
+    # --- ajustes y atajos ----------------------------------------------------------
+    def save_settings(self) -> None:
+        try:
+            config.save_settings(self.settings)
+        except Exception as exc:
+            _log("save_settings failed", exc)
+
+    def register_hotkeys(self, update_ui: bool = True) -> dict[str, str]:
+        if self.settings.hotkeys_enabled:
+            failures = self.hotkeys.register(self.settings.hotkeys)
+        else:
+            self.hotkeys.clear()
+            failures = {}
+        self.hotkey_failures = failures
+        if failures:
+            _log("hotkey registration failures", failures)
+        if update_ui:
+            self.window.refresh(self.settings, self.hotkey_failures)
+        return failures
+
+    def _test_hotkeys(self, mapping: dict[str, str]) -> dict[str, str]:
+        return self.hotkeys.register(mapping)
+
+    def _on_hotkey(self, action: str) -> None:
+        if action not in CAPTURE_KINDS:
+            return
+        if QApplication.activeModalWidget() is not None:
+            return
+        self.request_capture(action)
+
+    def open_settings(self) -> None:
+        if self.region_selector.active:
+            return
+        parent = self.window if self.window.isVisible() else None
+        dlg = SettingsDialog(self.settings, hotkey_tester=self._test_hotkeys, parent=parent)
+        accepted = dlg.exec() == QDialog.DialogCode.Accepted
+        new_settings = dlg.result_settings() if accepted else None
+        if new_settings is not None:
+            startup_error = dlg.startup_error()
+            self._apply_settings(new_settings)
+            if startup_error:
+                QMessageBox.warning(parent or self.window, "Easy Capture", startup_error)
+            if self.hotkey_failures:
+                names = "\n".join(
+                    f"  • {config.HOTKEY_LABELS.get(a, a)}: {c}" for a, c in self.hotkey_failures.items()
+                )
+                QMessageBox.warning(
+                    parent or self.window, "Atajos no disponibles",
+                    "Estos atajos no se pudieron registrar porque otra aplicación los está usando:\n\n" + names,
+                )
+        else:
+            # Restaurar los atajos originales (el diálogo pudo haber probado otros)
+            self.register_hotkeys(update_ui=False)
+            self.window.refresh(self.settings, self.hotkey_failures)
+
+    def _apply_settings(self, new_settings: config.Settings) -> None:
+        old = self.settings
+        self.settings = new_settings
+        self.save_settings()
+        if new_settings.output_dir != old.output_dir:
+            try:
+                Path(new_settings.output_dir).mkdir(parents=True, exist_ok=True)
+            except Exception:
+                pass
+        self.register_hotkeys(update_ui=False)
+        self.window.refresh(self.settings, self.hotkey_failures)
+        self.window.set_recent(config.load_history())
+        self.window.set_status("Ajustes guardados.", "ok")
+
+    # --- navegador en modo captura -------------------------------------------------
+    def _refresh_mode_state(self) -> None:
+        state = browser.get_capture_browser_state()
+        self.window.set_mode_state(state)
+        if self._tray_mode_action is not None:
+            self._tray_mode_action.setText("Abrir otra pestaña en modo captura" if state else "Abrir modo captura")
+
+    def _poll_mode_state(self) -> None:
+        if self.window.isVisible():
+            self._refresh_mode_state()
+
+    def open_capture_browser(self) -> None:
+        if self._mode_loading:
+            return
+        self._mode_loading = True
+        self.window.set_status("Abriendo el navegador en modo captura…", "")
+        self.toasts.show_info(
+            "Abriendo modo captura…",
+            "Se abrirá un navegador aparte con su propio perfil. Navega a la página que quieras capturar.",
+            timeout_ms=3000, icon_name="sparkle",
+        )
+        settings_snapshot = replace(self.settings)
+
+        def work() -> None:
+            state, msg, err = None, "", ""
+            try:
+                state, msg = browser.launch_capture_browser(
+                    "", preferred=settings_snapshot.capture_browser, base_port=settings_snapshot.debug_port
+                )
+            except browser.BrowserError as exc:
+                err = str(exc)
+            except Exception as exc:  # pragma: no cover
+                err = f"No se pudo abrir el navegador en modo captura: {exc}"
+            self.mode_launched.emit(state, msg, err)
+
+        threading.Thread(target=work, daemon=True, name="EasyCaptureMode").start()
+
+    def _on_mode_launched(self, state, msg: str, err: str) -> None:
+        self._mode_loading = False
+        if err:
+            _log("mode launch error", err)
+            outcome = CaptureOutcome(ok=False, kind="browser_page", error=err, code="launch_failed")
+            self.toasts.show_error(outcome)
+            self.window.set_status(err, "error")
+            return
+        self._refresh_mode_state()
+        self.window.set_status(msg, "ok")
+        if state:
+            self.toasts.show_info(
+                "Modo captura listo",
+                f"{state.get('name', 'Navegador')} abierto (puerto {state.get('port', '')}). "
+                "Navega a la página y pulsa «Capturar página completa»: la captura será instantánea.",
+                timeout_ms=4500, icon_name="sparkle",
+            )
+
+    def close_capture_browser(self) -> None:
+        closed = browser.close_capture_browser()
+        self._refresh_mode_state()
+        self.window.set_status("Navegador en modo captura cerrado." if closed else "El modo captura ya estaba cerrado.", "")
+        if closed:
+            self.toasts.show_info("Modo captura cerrado", "", timeout_ms=1800, icon_name="check")
+
+    # --- capturas ---------------------------------------------------------------------
+    def request_capture(self, kind: str) -> None:
+        if kind not in CAPTURE_KINDS:
+            return
+        if self._busy or self.region_selector.active or self._countdown_timer.isActive() or self._pending_kind:
+            return
+        _log("request_capture", kind)
+        self._main_was_visible = self.window.isVisible() and not self.window.isMinimized()
+        if self._main_was_visible:
+            self.window.hide()
+        self.toasts.dismiss()
+        delay = int(self.settings.delay_seconds or 0)
+        if delay > 0:
+            self._pending_kind = kind
+            self._countdown_left = delay
+            QTimer.singleShot(250, self._start_countdown)
+        else:
+            # Pequeña pausa para que el escritorio se redibuje sin nuestra ventana
+            QTimer.singleShot(230 if self._main_was_visible else 40, lambda: self._begin_capture(kind))
+
+    def _start_countdown(self) -> None:
+        if not self._pending_kind:
+            return
+        self._show_countdown()
+        self._countdown_timer.start()
+
+    def _show_countdown(self) -> None:
+        self.toasts.show_info(
+            f"Capturando en {self._countdown_left} s…",
+            "Coloca la pantalla como quieras: la captura se hará automáticamente.",
+            timeout_ms=1500, icon_name="camera", animate=False,
+        )
+
+    def _countdown_tick(self) -> None:
+        self._countdown_left -= 1
+        if self._countdown_left <= 0:
+            self._countdown_timer.stop()
+            kind = self._pending_kind
+            self._pending_kind = None
+            self.toasts.dismiss()
+            if kind:
+                QTimer.singleShot(240, lambda: self._begin_capture(kind))
+        else:
+            self._show_countdown()
+
+    def _begin_capture(self, kind: str) -> None:
+        _log("begin_capture", kind)
+        if kind == "region":
+            self._start_region()
+            return
+        self._set_busy(True)
+        self._run_worker(kind, {})
+
+    def _start_region(self) -> None:
+        def done(result) -> None:
+            if result is None:
+                self._on_region_cancelled()
+                return
+            shot, rect = result
+            self._set_busy(True)
+            self._run_worker("region", {"shot": shot, "region": rect})
+
+        self.region_selector.start(done)
+
+    def _on_region_cancelled(self) -> None:
+        self._restore_main()
+        self.window.set_status("Captura de región cancelada.", "")
+
+    def _run_worker(self, kind: str, extra: dict) -> None:
+        settings_snapshot = replace(self.settings)
+        own_pids = {os.getpid()}
+
+        def work() -> None:
+            outcome: CaptureOutcome
+            try:
+                outcome = capture_service.capture_from_request(
+                    kind, settings_snapshot, own_pids,
+                    region=extra.get("region"), shot=extra.get("shot"), log=_log,
+                )
+            except Exception as exc:  # pragma: no cover
+                _log("worker unexpected error", repr(exc))
+                outcome = CaptureOutcome(
+                    ok=False, kind=kind, label=config.KIND_LABELS.get(kind, "Captura"),
+                    error=f"Error inesperado al capturar: {exc}", code="unexpected",
+                )
+            _log("outcome", outcome.ok, outcome.code, outcome.path, f"{outcome.elapsed:.2f}s", outcome.method)
+            self.capture_finished.emit(outcome)
+
+        threading.Thread(target=work, daemon=True, name="EasyCaptureWorker").start()
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.window.set_capturing(busy)
+
+    def _restore_main(self) -> None:
+        if self._main_was_visible:
+            self._main_was_visible = False
+            self.window.show()
+            self.window.raise_()
+            self.window.activateWindow()
+
+    def _on_capture_finished(self, outcome: CaptureOutcome) -> None:
+        self._set_busy(False)
+        self._main_was_visible_backup = self._main_was_visible
+        if outcome.ok:
+            _log("capture ok", outcome.path)
+            if self.settings.play_sound:
+                sound.play_capture_sound(True)
+            self.window.set_recent(config.load_history())
+            bits = [f"«{outcome.label}» guardada: {outcome.filename}"]
+            if outcome.clip:
+                bits.append("copiada al portapapeles")
+            if outcome.warning:
+                bits.append(outcome.warning)
+            self.window.set_status(" · ".join(bits), "ok")
+            if self.settings.show_toast:
+                self.toasts.show_capture(
+                    outcome,
+                    on_open=lambda p=outcome.path: self.open_editor(p),
+                    on_folder=lambda p=outcome.path: self.reveal_in_folder(p),
+                    on_copy=lambda p=outcome.path: self.copy_file_to_clipboard(p),
+                )
+        else:
+            _log("capture failed", outcome.code, outcome.error)
+            self.window.set_status(outcome.error, "error")
+            self.toasts.show_error(outcome, on_devtools_help=self.open_capture_browser)
+        self._restore_main()
+
+    # --- capturas: abrir, copiar, eliminar, carpeta -----------------------------------
+    def open_editor(self, path: str) -> None:
+        path = os.path.normpath(path)
+        if not os.path.exists(path):
+            self.toasts.show_error(
+                CaptureOutcome(ok=False, kind="window", error="La captura ya no existe en disco.", code="missing"),
+            )
+            self.window.set_recent(config.load_history())
+            return
+        existing = self._editors.get(path)
+        if existing is not None:
+            try:
+                existing.showNormal()
+                existing.raise_()
+                existing.activateWindow()
+                return
+            except RuntimeError:
+                self._editors.pop(path, None)
+        try:
+            editor = EditorWindow(path, self.settings)
+        except Exception as exc:
+            _log("open_editor failed", repr(exc))
+            return
+        editor.setWindowIcon(self.app_icon)
+        self._editors[path] = editor
+        editor.closed.connect(lambda p=path: self._forget_editor(p))
+        editor.show()
+        editor.raise_()
+        editor.activateWindow()
+
+    def _forget_editor(self, path: str) -> None:
+        self._editors.pop(path, None)
+        self.window.set_recent(config.load_history())
+
+    def copy_file_to_clipboard(self, path: str) -> None:
+        try:
+            from PIL import Image
+
+            with Image.open(path) as img:
+                img.load()
+                ok = winapi.set_clipboard_image(img.convert("RGB"))
+        except Exception as exc:
+            _log("copy failed", repr(exc))
+            ok = False
+        if ok:
+            self.window.set_status(f"Imagen copiada al portapapeles: {os.path.basename(path)}", "ok")
+        else:
+            self.window.set_status("No se pudo copiar la imagen al portapapeles.", "error")
+
+    def delete_capture(self, path: str, confirm: bool = True) -> None:
+        path = os.path.normpath(path)
+        parent = None
+        editor = self._editors.get(path)
+        if editor is not None:
+            try:
+                parent = editor
+            except RuntimeError:
+                editor = None
+        elif self.window.isVisible():
+            parent = self.window
+        if confirm:
+            resp = QMessageBox.question(
+                parent, "Eliminar captura",
+                f"¿Eliminar esta captura?\n\n{os.path.basename(path)}\n\nEl archivo se enviará a la papelera de reciclaje.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if resp != QMessageBox.StandardButton.Yes:
+                return
+        ok = _send_to_recycle_bin(path)
+        if not ok:
+            try:
+                os.remove(path)
+                ok = True
+            except FileNotFoundError:
+                ok = True
+            except OSError:
+                ok = False
+        if not ok:
+            self.window.set_status("No se pudo eliminar la captura.", "error")
+            return
+        capture_service.remove_capture(path, delete_file=False)
+        if editor is not None:
+            self._editors.pop(path, None)
+            try:
+                editor._dirty = False  # type: ignore[attr-defined]
+                editor.close()
+            except RuntimeError:
+                pass
+        self.window.set_recent(config.load_history())
+        self.window.set_status(f"Captura eliminada: {os.path.basename(path)}", "ok")
+
+    def reveal_in_folder(self, path: str) -> None:
+        norm = os.path.normpath(path)
+        try:
+            if os.path.exists(norm):
+                subprocess.Popen(["explorer", "/select,", norm])
+            else:
+                folder = self.settings.output_dir
+                Path(folder).mkdir(parents=True, exist_ok=True)
+                os.startfile(folder)  # type: ignore[attr-defined]
+        except Exception as exc:
+            _log("reveal failed", repr(exc))
+
+    def open_folder(self) -> None:
+        folder = Path(self.settings.output_dir)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(folder))  # type: ignore[attr-defined]
+        except Exception as exc:
+            _log("open_folder failed", repr(exc))
+            self.window.set_status(f"No se pudo abrir la carpeta: {folder}", "error")
+
+    # --- salida -------------------------------------------------------------------------
+    def quit_app(self) -> None:
+        _log("quit_app")
+        self.quitting = True
+        self.save_settings()
+        self._countdown_timer.stop()
+        self._mode_timer.stop()
+        try:
+            self.hotkeys.clear()
+        except Exception:
+            pass
+        self.toasts.dismiss()
+        for editor in list(self._editors.values()):
+            try:
+                editor.close()
+            except Exception:
+                pass
+        self._editors.clear()
+        if self._tray is not None:
+            self._tray.hide()
+        self.window.close()
+        self.qapp.quit()
+
+    # --- instancia única / IPC ------------------------------------------------------------
+    def _initial_command(self) -> str:
+        if self._capture_on_start:
+            return f"capture:{self._capture_on_start}"
+        return "show"
+
+    def run(self) -> int:
+        name = _server_name()
+        probe = QLocalSocket()
+        probe.connectToServer(name)
+        if probe.waitForConnected(250):
+            cmd = self._initial_command()
+            probe.write(cmd.encode("utf-8"))
+            probe.flush()
+            probe.waitForBytesWritten(500)
+            probe.disconnectFromServer()
+            _log("existing instance notified:", cmd)
+            return 0
+        QLocalServer.removeServer(name)
+        server = QLocalServer(self)
+        if server.listen(name):
+            server.newConnection.connect(self._on_new_connection)
+            self._server = server
+        else:
+            _log("could not listen for IPC:", server.errorString())
+
+        if not self._start_minimized or self._tray is None:
+            self.show_window()
+        if self._capture_on_start:
+            QTimer.singleShot(600, lambda: self.request_capture(self._capture_on_start))
+        return self.qapp.exec()
+
+    def _on_new_connection(self) -> None:
+        server = self._server
+        if server is None:
+            return
+        while server.hasPendingConnections():
+            sock = server.nextPendingConnection()
+            if sock is None:
+                continue
+            sock.waitForReadyRead(400)
+            data = bytes(sock.readAll()).decode("utf-8", "replace").strip()
+            sock.disconnectFromServer()
+            sock.deleteLater()
+            _log("ipc command:", data)
+            self._handle_ipc(data)
+
+    def _handle_ipc(self, cmd: str) -> None:
+        if cmd == "show":
+            self.show_window()
+        elif cmd == "quit":
+            self.quit_app()
+        elif cmd.startswith("capture:"):
+            kind = cmd.split(":", 1)[1].strip()
+            if kind in CAPTURE_KINDS:
+                self.request_capture(kind)
+
+
+# --- punto de entrada -----------------------------------------------------------
+_USAGE = """Easy Capture — capturas simples y páginas web completas
+
+Uso: easy_capture [opciones]
+
+Opciones:
+  --minimized            Inicia minimizado en la bandeja del sistema
+  --capture <tipo>       Captura al arrancar: page | region | fullscreen | window
+  --selftest             Comprueba el funcionamiento interno y sale (diagnóstico)
+  --version              Muestra la versión
+  --help                 Muestra esta ayuda
+"""
+
+
+def parse_args(argv: list[str]) -> tuple[bool, str, bool]:
+    """Devuelve (minimizado, tipo_captura, salir)."""
+    minimized = False
+    capture = ""
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("-h", "--help", "/?"):
+            print(_USAGE)
+            return minimized, capture, True
+        if arg == "--version":
+            print(f"Easy Capture {__version__}")
+            return minimized, capture, True
+        if arg == "--minimized":
+            minimized = True
+        elif arg == "--capture":
+            if i + 1 >= len(argv):
+                print(_USAGE)
+                return minimized, capture, True
+            kind = _CAPTURE_ALIASES.get(argv[i + 1].lower())
+            if kind is None:
+                print(f"Tipo de captura desconocido: {argv[i + 1]}\n\n{_USAGE}")
+                return minimized, capture, True
+            capture = kind
+            i += 1
+        elif arg.startswith("--capture="):
+            kind = _CAPTURE_ALIASES.get(arg.split("=", 1)[1].lower())
+            if kind is None:
+                print(f"Tipo de captura desconocido: {arg.split('=', 1)[1]}\n\n{_USAGE}")
+                return minimized, capture, True
+            capture = kind
+        elif arg.startswith("--"):
+            print(f"Opción desconocida: {arg}\n\n{_USAGE}")
+            return minimized, capture, True
+        i += 1
+    return minimized, capture, False
+
+
+def _attach_console_if_frozen() -> None:
+    """En el .exe empaquetado (subsistema GUI) engancha la consola del proceso padre
+    para que --help / --version / errores de argumentos se vean al lanzarlo desde una terminal."""
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        if not k32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS
+            return
+        try:
+            k32.SetConsoleOutputCP(65001)  # UTF-8 para que las tildes se vean bien en cualquier consola
+        except Exception:
+            pass
+        for stream_name in ("stdout", "stderr"):
+            try:
+                setattr(sys, stream_name, open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1))
+            except Exception:
+                pass
+        try:
+            sys.stdin = open("CONIN$", "r", encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    _attach_console_if_frozen()
+    if any(a in ("--selftest", "--diagnostico") for a in argv):
+        from .selftest import run_selftest
+
+        return run_selftest()
+    minimized, capture_on_start, should_exit = parse_args(list(argv))
+    if should_exit:
+        return 0
+
+    # Debe llamarse antes de crear QApplication
+    winapi.set_dpi_awareness()
+    try:
+        QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    except Exception:
+        pass
+
+    qapp = QApplication(sys.argv[:1])
+    qapp.setApplicationName(APP_NAME)
+    qapp.setApplicationDisplayName(APP_NAME)
+    qapp.setOrganizationName(APP_ID)
+    qapp.setApplicationVersion(__version__)
+    qapp.setQuitOnLastWindowClosed(False)
+    try:
+        qapp.setStyleSheet(theme.build_qss())
+        qapp.setFont(QFont(theme.preferred_font(), 10))
+    except Exception:
+        pass
+
+    controller = EasyCaptureApp(qapp, minimized=minimized, capture_on_start=capture_on_start)
+    return controller.run()

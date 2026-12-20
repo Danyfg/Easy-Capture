@@ -1,0 +1,332 @@
+"""Diálogo de ajustes de Easy Capture."""
+from __future__ import annotations
+
+import os
+from dataclasses import replace
+from typing import Callable
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox,
+    QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+)
+
+from .. import browser, config, paths, winapi
+from ..hotkeys import parse_hotkey
+from .settings_widgets import HotkeyEdit
+from .widgets import ComboBox, ToggleRow, make_button, make_label, repolish
+
+
+class SettingsDialog(QDialog):
+    def __init__(
+        self,
+        settings: config.Settings,
+        hotkey_tester: Callable[[dict[str, str]], dict[str, str]] | None = None,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Ajustes — Easy Capture")
+        self.setModal(True)
+        self._original = settings
+        self._hotkey_tester = hotkey_tester
+        self._startup_initial = winapi.is_autostart_enabled()
+        self._result_settings: config.Settings | None = None
+        self._build()
+        self._load(settings)
+
+    # --- construcción --------------------------------------------------------
+    def _build(self) -> None:
+        self.setMinimumWidth(700)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        header = QWidget(self)
+        hl = QVBoxLayout(header)
+        hl.setContentsMargins(26, 22, 26, 10)
+        hl.setSpacing(2)
+        t = make_label("Ajustes", "appTitle", header)
+        t.setStyleSheet("font-size: 17pt;")
+        hl.addWidget(t)
+        subtitle = make_label(
+            "Personaliza dónde se guardan las capturas, los atajos y el navegador de captura.",
+            "appSubtitle", header, wrap=True,
+        )
+        hl.addWidget(subtitle)
+        outer.addWidget(header)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget()
+        body.setObjectName("dialogBody")
+        self.body_layout = QVBoxLayout(body)
+        self.body_layout.setContentsMargins(26, 10, 26, 12)
+        self.body_layout.setSpacing(14)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+
+        self._build_capture_group()
+        self._build_hotkeys_group()
+        self._build_browser_group()
+        self._build_startup_group()
+        self.body_layout.addStretch(1)
+
+        footer = QWidget(self)
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(26, 10, 26, 20)
+        fl.setSpacing(10)
+        fl.addStretch(1)
+        cancel = make_button("Cancelar", "ghostBtn")
+        cancel.clicked.connect(self.reject)
+        save = make_button("Guardar cambios", "primaryBtnSmall")
+        save.clicked.connect(self._on_save)
+        save.setDefault(True)
+        fl.addWidget(cancel)
+        fl.addWidget(save)
+        outer.addWidget(footer)
+
+        avail = self.screen().availableGeometry() if self.screen() is not None else None
+        height = 780 if avail is None else min(800, avail.height() - 70)
+        self.resize(740, max(520, height))
+
+    def _group(self, title: str, desc: str = "") -> tuple[QFrame, QVBoxLayout]:
+        frame = QFrame()
+        frame.setObjectName("settingsGroup")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+        lay.addWidget(make_label(title, "groupTitle"))
+        if desc:
+            d = make_label(desc, "groupDesc")
+            d.setWordWrap(True)
+            lay.addWidget(d)
+        self.body_layout.addWidget(frame)
+        return frame, lay
+
+    @staticmethod
+    def _separator() -> QFrame:
+        sep = QFrame()
+        sep.setObjectName("settingsSeparator")
+        sep.setFixedHeight(1)
+        return sep
+
+    def _build_capture_group(self) -> None:
+        frame, lay = self._group("Captura", "Dónde y cómo se guardan tus capturas.")
+        lay.addWidget(make_label("Carpeta de destino", "fieldLabel"))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.folder_edit = QLineEdit()
+        self.folder_edit.setPlaceholderText(str(paths.default_output_dir()))
+        row.addWidget(self.folder_edit, 1)
+        browse = make_button("Examinar…", "secondaryBtn", "folder", "#C9D2E6", 16)
+        browse.clicked.connect(self._choose_folder)
+        row.addWidget(browse)
+        lay.addLayout(row)
+        self.folder_note = make_label("", "groupDesc")
+        self.folder_note.setWordWrap(True)
+        lay.addWidget(self.folder_note)
+        self.folder_edit.textChanged.connect(self._update_folder_note)
+
+        lay.addWidget(self._separator())
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(26)
+        grid.setVerticalSpacing(10)
+        self.sw_copy = ToggleRow("Copiar al portapapeles", True)
+        self.sw_copy.setToolTip("Cada captura se copia automáticamente para pegarla con Ctrl+V.")
+        self.sw_sound = ToggleRow("Reproducir sonido", True)
+        self.sw_allmon = ToggleRow("Capturar todos los monitores", True)
+        self.sw_allmon.setToolTip("Si está desactivado, «Pantalla completa» captura solo el monitor donde está el cursor.")
+        self.sw_toast = ToggleRow("Mostrar notificación", True)
+        grid.addWidget(self.sw_copy, 0, 0)
+        grid.addWidget(self.sw_sound, 0, 1)
+        grid.addWidget(self.sw_allmon, 1, 0)
+        grid.addWidget(self.sw_toast, 1, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+
+    def _build_hotkeys_group(self) -> None:
+        frame, lay = self._group(
+            "Atajos de teclado globales",
+            "Funcionan desde cualquier aplicación. Haz clic en un atajo y pulsa la nueva combinación "
+            "(debe incluir Ctrl, Alt o Win).",
+        )
+        self.sw_hotkeys = ToggleRow("Activar atajos globales", True)
+        self.sw_hotkeys.toggled.connect(self._hotkeys_enabled_changed)
+        lay.addWidget(self.sw_hotkeys)
+        lay.addWidget(self._separator())
+        self.hotkey_edits: dict[str, HotkeyEdit] = {}
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(8)
+        order = ("browser_page", "region", "fullscreen", "window")
+        for i, action in enumerate(order):
+            lbl = make_label(config.HOTKEY_LABELS.get(action, action), "fieldLabel")
+            edit = HotkeyEdit("")
+            edit.changed.connect(self._hotkey_changed)
+            edit.setMinimumWidth(230)
+            edit.setMaximumWidth(260)
+            edit.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            grid.addWidget(lbl, i, 0)
+            grid.addWidget(edit, i, 1, Qt.AlignmentFlag.AlignRight)
+            self.hotkey_edits[action] = edit
+        grid.setColumnStretch(0, 1)
+        lay.addLayout(grid)
+        self.hotkey_note = make_label("", "groupDesc")
+        self.hotkey_note.setWordWrap(True)
+        self.hotkey_note.hide()
+        lay.addWidget(self.hotkey_note)
+
+    def _build_browser_group(self) -> None:
+        frame, lay = self._group(
+            "Navegador en modo captura",
+            "Un navegador aparte (con su propio perfil) que permite capturar la página completa al instante, "
+            "sin tocar el teclado y sin afectar a tu navegador habitual.",
+        )
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(10)
+        grid.addWidget(make_label("Navegador preferido", "fieldLabel"), 0, 0)
+        self.browser_combo = ComboBox()
+        self.browser_combo.setMinimumWidth(260)
+        self.browser_combo.setMaximumWidth(320)
+        grid.addWidget(self.browser_combo, 0, 1, Qt.AlignmentFlag.AlignLeft)
+        grid.addWidget(make_label("Puerto de depuración", "fieldLabel"), 1, 0)
+        self.port_spin = QSpinBox()
+        self.port_spin.setRange(1024, 65535)
+        self.port_spin.setFixedWidth(110)
+        self.port_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        grid.addWidget(self.port_spin, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        grid.setColumnStretch(0, 1)
+        lay.addLayout(grid)
+        note = make_label(
+            "Si el puerto está ocupado, Easy Capture usará otro libre automáticamente.",
+            "groupDesc",
+        )
+        note.setWordWrap(True)
+        lay.addWidget(note)
+
+    def _build_startup_group(self) -> None:
+        frame, lay = self._group("Inicio")
+        self.sw_startup = ToggleRow("Iniciar Easy Capture con Windows", False)
+        lay.addWidget(self.sw_startup)
+        note = make_label("Se inicia minimizado en la bandeja del sistema, lista para capturar con los atajos.", "groupDesc")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+
+    # --- carga / guardado ----------------------------------------------------
+    def _load(self, s: config.Settings) -> None:
+        self.folder_edit.setText(s.output_dir)
+        self.sw_copy.setChecked(s.copy_to_clipboard)
+        self.sw_sound.setChecked(s.play_sound)
+        self.sw_allmon.setChecked(s.all_monitors)
+        self.sw_toast.setChecked(s.show_toast)
+        self.sw_hotkeys.setChecked(s.hotkeys_enabled)
+        for action, edit in self.hotkey_edits.items():
+            edit.set_combo(s.hotkeys.get(action, ""))
+        self._hotkeys_enabled_changed(s.hotkeys_enabled)
+
+        self.browser_combo.clear()
+        installed = browser.installed_browsers()
+        self.browser_combo.addItem("Automático (recomendado)", "auto")
+        added = False
+        for key, bt in ((bt.key, bt) for bt in browser.BROWSER_TYPES):
+            if bt.family != "chromium":
+                continue
+            if key in installed or key == s.capture_browser:
+                self.browser_combo.addItem(bt.name, key)
+                added = True
+        if not added:
+            self.browser_combo.addItem("Chrome / Edge / Brave no detectado", "auto")
+        idx = self.browser_combo.findData(s.capture_browser)
+        self.browser_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.port_spin.setValue(s.debug_port if 1024 <= s.debug_port <= 65535 else 9222)
+        self.sw_startup.setChecked(self._startup_initial)
+        self._update_folder_note(self.folder_edit.text())
+
+    def _update_folder_note(self, text: str) -> None:
+        p = text.strip()
+        if not p:
+            self.folder_note.setText("Vacío: se usará la carpeta predeterminada (Imágenes\\Easy Capture).")
+        elif not os.path.isdir(p):
+            self.folder_note.setText("La carpeta aún no existe; se creará automáticamente al guardar la primera captura.")
+        else:
+            self.folder_note.setText("")
+
+    def _choose_folder(self) -> None:
+        start = self.folder_edit.text().strip() or str(paths.default_output_dir())
+        chosen = QFileDialog.getExistingDirectory(self, "Elegir carpeta de destino", start)
+        if chosen:
+            self.folder_edit.setText(chosen)
+
+    def _hotkeys_enabled_changed(self, enabled: bool) -> None:
+        for edit in self.hotkey_edits.values():
+            edit.setEnabled(enabled)
+        if not enabled:
+            self.hotkey_note.setText("Los atajos globales están desactivados; podrás capturar desde la ventana principal, la bandeja del sistema o el menú contextual.")
+            self.hotkey_note.show()
+        else:
+            self.hotkey_note.hide()
+        repolish(self.hotkey_note)
+
+    def _hotkey_changed(self, _combo: str) -> None:
+        self.hotkey_note.hide()
+
+    def _on_save(self) -> None:
+        folder = self.folder_edit.text().strip() or str(paths.default_output_dir())
+        hotkeys = {action: edit.combo() for action, edit in self.hotkey_edits.items()}
+        enabled = self.sw_hotkeys.isChecked()
+        if enabled:
+            # duplicados
+            dups = [a for a in hotkeys if list(hotkeys.values()).count(hotkeys[a]) > 1]
+            bad = [a for a, c in hotkeys.items() if parse_hotkey(c) is None]
+            for action, edit in self.hotkey_edits.items():
+                edit.set_invalid(action in dups or action in bad)
+            if dups:
+                QMessageBox.warning(self, "Atajos duplicados", "Dos acciones no pueden usar el mismo atajo. Cambia los atajos marcados en rojo.")
+                return
+            if bad:
+                QMessageBox.warning(self, "Atajo no válido", "Alguno de los atajos marcados en rojo no es válido. Debe incluir Ctrl, Alt o Win y una tecla.")
+                return
+            if self._hotkey_tester is not None:
+                failures = self._hotkey_tester(hotkeys)
+                if failures:
+                    for action, edit in self.hotkey_edits.items():
+                        edit.set_invalid(action in failures)
+                    names = "\n".join(f"  • {config.HOTKEY_LABELS.get(a, a)}: {c}" for a, c in failures.items())
+                    QMessageBox.warning(
+                        self,
+                        "Atajo no disponible",
+                        "Otra aplicación ya está usando estos atajos:\n\n" + names + "\n\nElige otra combinación o desactiva los atajos.",
+                    )
+                    return
+
+        startup_changed = self.sw_startup.isChecked() != self._startup_initial
+        startup_error = ""
+        if startup_changed:
+            ok = winapi.set_autostart(self.sw_startup.isChecked(), paths.startup_command())
+            if not ok:
+                startup_error = "No se pudo cambiar el inicio automático con Windows."
+
+        self._result_settings = replace(
+            self._original,
+            output_dir=folder,
+            copy_to_clipboard=self.sw_copy.isChecked(),
+            play_sound=self.sw_sound.isChecked(),
+            all_monitors=self.sw_allmon.isChecked(),
+            show_toast=self.sw_toast.isChecked(),
+            hotkeys_enabled=enabled,
+            hotkeys=hotkeys,
+            capture_browser=str(self.browser_combo.currentData() or "auto"),
+            debug_port=int(self.port_spin.value()),
+        )
+        self._startup_error = startup_error
+        self.accept()
+
+    def result_settings(self) -> config.Settings | None:
+        return self._result_settings
+
+    def startup_error(self) -> str:
+        return getattr(self, "_startup_error", "")
