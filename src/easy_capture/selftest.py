@@ -133,6 +133,27 @@ def run_selftest() -> int:
     except Exception as exc:
         bad("Navegador para modo captura", str(exc))
 
+    # 8) Traducciones de Qt al español (botones estándar y menús contextuales de Qt)
+    try:
+        from PySide6.QtCore import QCoreApplication, QLibraryInfo
+        from PySide6.QtWidgets import QApplication
+
+        from .app import install_spanish_translations
+
+        _app = QApplication.instance() or QApplication(sys.argv[:1])
+        loaded = install_spanish_translations(_app)
+        cancel = QCoreApplication.translate("QPlatformTheme", "Cancel")
+        yes = QCoreApplication.translate("QPlatformTheme", "&Yes").replace("&", "")
+        if loaded and cancel == "Cancelar" and yes == "Sí":
+            good("Traducciones de Qt (español)", f"cargadas desde {QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)}")
+        else:
+            bad(
+                "Traducciones de Qt (español)",
+                f"no se cargaron (Cancel={cancel!r}, &Yes={yes!r}); revisa PySide6/translations/qtbase_es.qm",
+            )
+    except Exception as exc:
+        bad("Traducciones de Qt (español)", repr(exc))
+
     print()
     print("Resultado:", "todo correcto." if ok else "se encontraron problemas (revisa las líneas [FALLO]).")
     return 0 if ok else 1

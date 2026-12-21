@@ -591,6 +591,7 @@ def capture_browser_page(
     settings: config.Settings | None = None,
     log=None,
     allow_devtools: bool = True,
+    on_devtools=None,
 ) -> tuple[CaptureResult, BrowserWindow]:
     """Captura la página completa de la pestaña activa del navegador indicado.
 
@@ -630,6 +631,11 @@ def capture_browser_page(
 
         watch = browser_download_dirs(bw.btype, pid)
         log(f"using DevTools fallback, watch={watch}")
+        if on_devtools is not None:
+            try:
+                on_devtools()
+            except Exception:
+                pass
         try:
             result = devtools_fallback.capture_full_page_devtools(
                 hwnd=hwnd, pid=pid, watch_dirs=watch, window_title=bw.title, log=log

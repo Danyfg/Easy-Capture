@@ -199,8 +199,13 @@ def capture_browser_page(
     own_pids: set[int],
     exclude_hwnds: set[int] | None = None,
     log=None,
+    on_devtools=None,
 ) -> CaptureOutcome:
-    """Captura la página completa del navegador que está en primer plano."""
+    """Captura la página completa del navegador que está en primer plano.
+
+    `on_devtools` (opcional) se llama si la captura va a usar las DevTools del
+    navegador en lugar del modo captura (CDP), para poder avisar al usuario.
+    """
     t0 = time.perf_counter()
     target = resolve_active_target(own_pids, exclude_hwnds)
     if not target:
@@ -214,7 +219,7 @@ def capture_browser_page(
         return out
     hwnd, pid = target
     try:
-        result, bw = browser.capture_browser_page(hwnd, pid, settings, log=log)
+        result, bw = browser.capture_browser_page(hwnd, pid, settings, log=log, on_devtools=on_devtools)
     except BrowserError as exc:
         log and log(f"browser error: {exc.code}: {exc}")
         out = _fail("browser_page", str(exc), exc.code, hint=exc.hint)
@@ -249,6 +254,7 @@ def capture_from_request(
     shot: DesktopShot | None = None,
     exclude_hwnds: set[int] | None = None,
     log=None,
+    on_devtools=None,
 ) -> CaptureOutcome:
     """Punto de entrada único para el controlador de la interfaz."""
     if kind == "fullscreen":
@@ -260,7 +266,7 @@ def capture_from_request(
     if kind == "window":
         return capture_active_window(settings, own_pids, exclude_hwnds, log=log)
     if kind == "browser_page":
-        return capture_browser_page(settings, own_pids, exclude_hwnds, log=log)
+        return capture_browser_page(settings, own_pids, exclude_hwnds, log=log, on_devtools=on_devtools)
     return _fail(kind, f"Tipo de captura desconocido: {kind}", "bad_kind")
 
 

@@ -7,12 +7,13 @@ from typing import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox,
+    QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit,
     QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from .. import browser, config, paths, winapi
 from ..hotkeys import parse_hotkey
+from . import dialogs
 from .settings_widgets import HotkeyEdit
 from .widgets import ComboBox, ToggleRow, make_button, make_label, repolish
 
@@ -274,6 +275,13 @@ class SettingsDialog(QDialog):
     def _hotkey_changed(self, _combo: str) -> None:
         self.hotkey_note.hide()
 
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        try:
+            winapi.set_dark_titlebar(int(self.winId()))
+        except Exception:
+            pass
+
     def _on_save(self) -> None:
         folder = self.folder_edit.text().strip() or str(paths.default_output_dir())
         hotkeys = {action: edit.combo() for action, edit in self.hotkey_edits.items()}
@@ -285,10 +293,10 @@ class SettingsDialog(QDialog):
             for action, edit in self.hotkey_edits.items():
                 edit.set_invalid(action in dups or action in bad)
             if dups:
-                QMessageBox.warning(self, "Atajos duplicados", "Dos acciones no pueden usar el mismo atajo. Cambia los atajos marcados en rojo.")
+                dialogs.show_warning(self, "Atajos duplicados", "Dos acciones no pueden usar el mismo atajo. Cambia los atajos marcados en rojo.")
                 return
             if bad:
-                QMessageBox.warning(self, "Atajo no válido", "Alguno de los atajos marcados en rojo no es válido. Debe incluir Ctrl, Alt o Win y una tecla.")
+                dialogs.show_warning(self, "Atajo no válido", "Alguno de los atajos marcados en rojo no es válido. Debe incluir Ctrl, Alt o Win y una tecla.")
                 return
             if self._hotkey_tester is not None:
                 failures = self._hotkey_tester(hotkeys)
@@ -296,7 +304,7 @@ class SettingsDialog(QDialog):
                     for action, edit in self.hotkey_edits.items():
                         edit.set_invalid(action in failures)
                     names = "\n".join(f"  • {config.HOTKEY_LABELS.get(a, a)}: {c}" for a, c in failures.items())
-                    QMessageBox.warning(
+                    dialogs.show_warning(
                         self,
                         "Atajo no disponible",
                         "Otra aplicación ya está usando estos atajos:\n\n" + names + "\n\nElige otra combinación o desactiva los atajos.",

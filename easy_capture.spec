@@ -38,6 +38,14 @@ if _uia and (_uia / "bin").is_dir():
         if (_uia / "bin" / _dll).is_file():
             datas.append((str(_uia / "bin" / _dll), "uiautomation/bin"))
 
+# Traducciones de Qt al español (botones Sí/No/Aceptar/Cancelar, menús contextuales de
+# los campos de texto, diálogos estándar de Qt...). Se buscan en <PySide6>/translations.
+_pyside = _package_dir("PySide6")
+if _pyside and (_pyside / "translations").is_dir():
+    for _qm in ("qtbase_es.qm", "qt_es.qm"):
+        if (_pyside / "translations" / _qm).is_file():
+            datas.append((str(_pyside / "translations" / _qm), "PySide6/translations"))
+
 # Algunos módulos se importan dentro de funciones (solo cuando hacen falta):
 # se declaran explícitamente para que el análisis estático de PyInstaller no los pierda.
 hiddenimports = [

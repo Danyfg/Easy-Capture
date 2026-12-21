@@ -276,7 +276,7 @@ class ToastManager(QObject):
             extra_obj = "toastWarn"
         body = f"{outcome.width} × {outcome.height} px  ·  {outcome.filename}"
         if outcome.kind == "browser_page":
-            how = "Modo captura (CDP)" if outcome.method == "cdp" else "DevTools"
+            how = "Modo captura (CDP)" if outcome.method == "cdp" else "Herramientas de desarrollo (F12)"
             body += f"  ·  {how}"
         self.toast.set_content(
             f"{outcome.label} capturada",

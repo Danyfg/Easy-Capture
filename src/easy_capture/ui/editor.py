@@ -11,13 +11,13 @@ from PySide6.QtGui import (
     QColor, QFont, QFontMetricsF, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
+    QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 from PySide6.QtWidgets import QSizePolicy
 
 from .. import capture_service, winapi
-from . import icons
+from . import dialogs, icons
 from .theme import COLORS, preferred_font
 from .widgets import make_button, make_label, set_prop
 
@@ -635,7 +635,7 @@ class EditorWindow(QWidget):
         try:
             self.image = load_qimage(path)
         except Exception as exc:
-            QMessageBox.critical(self, "Easy Capture", f"No se pudo abrir la imagen:\n{exc}")
+            dialogs.show_error(self, "No se pudo abrir la imagen", f"No se pudo abrir la imagen:\n{exc}")
             QTimer.singleShot(0, self.close)
             self.image = QImage(10, 10, QImage.Format.Format_RGB888)
 
@@ -938,7 +938,7 @@ class EditorWindow(QWidget):
         flat = render_flat(self.canvas.image, self.canvas.annotations)
         ok = flat.save(self.path, "PNG")
         if not ok:
-            QMessageBox.warning(self, "Easy Capture", f"No se pudo guardar la imagen en:\n{self.path}")
+            dialogs.show_warning(self, "No se pudo guardar", f"No se pudo guardar la imagen en:\n{self.path}")
             return
         self.canvas.image = flat
         self.canvas.annotations.clear()
@@ -965,13 +965,10 @@ class EditorWindow(QWidget):
         if self.settings is not None:
             confirm = bool(getattr(self.settings, "confirm_delete", True))
         if confirm:
-            resp = QMessageBox.question(
+            if not dialogs.ask_delete(
                 self, "Eliminar captura",
                 f"¿Eliminar esta captura?\n\n{os.path.basename(self.path)}\n\nEl archivo se enviará a la papelera de reciclaje.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if resp != QMessageBox.StandardButton.Yes:
+            ):
                 return
         ok = _send_to_recycle_bin(self.path)
         if not ok:
@@ -981,7 +978,7 @@ class EditorWindow(QWidget):
             except OSError:
                 ok = False
         if not ok:
-            QMessageBox.warning(self, "Easy Capture", "No se pudo eliminar el archivo.")
+            dialogs.show_error(self, "No se pudo eliminar", "No se pudo eliminar el archivo.")
             return
         capture_service.remove_capture(self.path, delete_file=False)
         self._dirty = False

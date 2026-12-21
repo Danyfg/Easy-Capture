@@ -10,7 +10,7 @@ Easy Capture es una aplicación de escritorio para Windows que hace fácil captu
 
 - **Página completa del navegador** (botón destacado o `Ctrl+Alt+F`):
   - **Modo captura** (recomendado): abre un navegador aparte con su propio perfil y un puerto de depuración local; la captura es instantánea, no mueve el teclado y no depende del scroll ni del tamaño de la ventana.
-  - **Navegador normal** (Chrome, Edge, Brave, Vivaldi, Opera): si no está en modo captura, usa las DevTools integradas del navegador para ejecutar «Capturar captura de pantalla de tamaño completo» sobre la pestaña activa. Conserva tu sesión (inicios de sesión, cookies…). Todo el teclado enviado está protegido: si cambias de ventana, se cancela sin escribir nada.
+  - **Navegador normal** (Chrome, Edge, Brave, Vivaldi, Opera): si no está en modo captura, usa las herramientas de desarrollo del navegador (las DevTools que se abren con `F12`) para ejecutar «Capturar captura de pantalla de tamaño completo» sobre la pestaña activa. Por eso verás que las DevTools se abren y se cierran solas unos segundos; un aviso en pantalla lo explica mientras tanto. Conserva tu sesión (inicios de sesión, cookies…) y no necesita el modo captura. Todo el teclado enviado está protegido: si cambias de ventana, se cancela sin escribir nada.
   - **Firefox**: no permite la captura automática de página completa; Easy Capture lo explica y sugiere usar el modo captura.
 - **Pantalla completa** (`Ctrl+Alt+P`): todos los monitores o solo el monitor donde está el cursor (configurable).
 - **Región** (`Ctrl+Alt+R`): arrastra para elegir el área; `Esc` cancela.
@@ -44,7 +44,7 @@ Easy Capture es una aplicación de escritorio para Windows que hace fácil captu
 
 **Opción B — Tu navegador Chromium de siempre (sin modo captura):**
 
-Con la pestaña que quieras ver delante, pulsa `Ctrl+Alt+F` o «Capturar página completa». Easy Capture abre las DevTools, ejecuta el comando de captura de tamaño completo, recoge el PNG descargado, lo borra de la carpeta de descargas y cierra las DevTools. No cambies de ventana durante el proceso (unos segundos); si el foco cambia, la operación se cancela de forma segura.
+Con la pestaña que quieras ver delante, pulsa `Ctrl+Alt+F` o «Capturar página completa». Easy Capture abre las herramientas de desarrollo (DevTools, `F12`), ejecuta el comando de captura de tamaño completo, recoge el PNG descargado, lo borra de la carpeta de descargas y cierra las DevTools. Mientras tanto aparece un aviso: «Capturando página completa… Se abrirán las herramientas de desarrollo (F12) de tu navegador unos segundos». No cambies de ventana durante el proceso (unos segundos); si el foco cambia, la operación se cancela de forma segura.
 
 Las páginas de más de 16000 px de alto se limitan a esa altura (se avisa en el resultado).
 

@@ -342,8 +342,8 @@ class MainWindow(QMainWindow):
             self.btn_close_mode.show()
         else:
             self.mode_state.setText(
-                "○ Modo captura inactivo · Ábrelo para capturar al instante en un navegador aparte; "
-                "si no, se usarán las DevTools de tu navegador."
+                "○ Modo captura inactivo · Ábrelo para capturar la página al instante en un navegador aparte; "
+                "si no, se abrirán las herramientas de desarrollo (F12) de tu navegador unos segundos."
             )
             self.mode_state.setProperty("state", "off")
             self.btn_mode.show()

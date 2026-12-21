@@ -13,11 +13,12 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QFont, QGuiApplication, QIcon, QKeySequence
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QSystemTrayIcon
 
 from . import APP_ID, APP_NAME, __version__, browser, capture_service, config, paths, sound, winapi
 from .capture_service import CaptureOutcome
 from .hotkeys import HotkeyManager
+from .ui import dialogs
 from .ui import icons as ui_icons
 from .ui import theme
 from .ui.editor import EditorWindow, _send_to_recycle_bin
@@ -60,6 +61,7 @@ def _server_name() -> str:
 class EasyCaptureApp(QObject):
     capture_finished = Signal(object)
     mode_launched = Signal(object, str, str)
+    devtools_fallback_started = Signal()
 
     def __init__(self, qapp: QApplication, minimized: bool = False, capture_on_start: str = ""):
         super().__init__()
@@ -110,6 +112,7 @@ class EasyCaptureApp(QObject):
         self.hotkeys.activated.connect(self._on_hotkey)
         self.capture_finished.connect(self._on_capture_finished)
         self.mode_launched.connect(self._on_mode_launched)
+        self.devtools_fallback_started.connect(self._on_devtools_fallback_started)
 
         self.register_hotkeys(update_ui=False)
         self.window.refresh(self.settings, self.hotkey_failures)
@@ -220,12 +223,12 @@ class EasyCaptureApp(QObject):
             startup_error = dlg.startup_error()
             self._apply_settings(new_settings)
             if startup_error:
-                QMessageBox.warning(parent or self.window, "Easy Capture", startup_error)
+                dialogs.show_warning(parent or self.window, "Inicio con Windows", startup_error)
             if self.hotkey_failures:
                 names = "\n".join(
                     f"  • {config.HOTKEY_LABELS.get(a, a)}: {c}" for a, c in self.hotkey_failures.items()
                 )
-                QMessageBox.warning(
+                dialogs.show_warning(
                     parent or self.window, "Atajos no disponibles",
                     "Estos atajos no se pudieron registrar porque otra aplicación los está usando:\n\n" + names,
                 )
@@ -388,6 +391,7 @@ class EasyCaptureApp(QObject):
                 outcome = capture_service.capture_from_request(
                     kind, settings_snapshot, own_pids,
                     region=extra.get("region"), shot=extra.get("shot"), log=_log,
+                    on_devtools=lambda: self.devtools_fallback_started.emit(),
                 )
             except Exception as exc:  # pragma: no cover
                 _log("worker unexpected error", repr(exc))
@@ -437,6 +441,17 @@ class EasyCaptureApp(QObject):
             self.window.set_status(outcome.error, "error")
             self.toasts.show_error(outcome, on_devtools_help=self.open_capture_browser)
         self._restore_main()
+
+    def _on_devtools_fallback_started(self) -> None:
+        """La página se está capturando con las DevTools del navegador del usuario."""
+        _log("devtools fallback started")
+        if self.settings.show_toast:
+            self.toasts.show_info(
+                "Capturando página completa…",
+                "Se abrirán las herramientas de desarrollo (F12) de tu navegador unos segundos. "
+                "No cambies de ventana hasta que termine.",
+                timeout_ms=12000, icon_name="camera", animate=False,
+            )
 
     # --- capturas: abrir, copiar, eliminar, carpeta -----------------------------------
     def open_editor(self, path: str) -> None:
@@ -499,13 +514,10 @@ class EasyCaptureApp(QObject):
         elif self.window.isVisible():
             parent = self.window
         if confirm:
-            resp = QMessageBox.question(
+            if not dialogs.ask_delete(
                 parent, "Eliminar captura",
                 f"¿Eliminar esta captura?\n\n{os.path.basename(path)}\n\nEl archivo se enviará a la papelera de reciclaje.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if resp != QMessageBox.StandardButton.Yes:
+            ):
                 return
         ok = _send_to_recycle_bin(path)
         if not ok:
@@ -712,6 +724,30 @@ def _attach_console_if_frozen() -> None:
         pass
 
 
+def install_spanish_translations(qapp: QApplication) -> bool:
+    """Carga las traducciones de Qt al español (botones estándar, menús contextuales de
+    los campos de texto, diálogos nativos de Qt...). Devuelve True si se cargaron."""
+    try:
+        from PySide6.QtCore import QLibraryInfo, QTranslator
+
+        tr_dir = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+        loaded: list[QTranslator] = []
+        for name in ("qtbase_es.qm", "qt_es.qm"):
+            path = os.path.join(tr_dir, name)
+            if not os.path.isfile(path):
+                continue
+            tr = QTranslator(qapp)
+            if tr.load(path):
+                qapp.installTranslator(tr)
+                loaded.append(tr)
+        # Los traductores deben seguir vivos mientras viva la aplicación
+        qapp._easy_capture_translators = loaded  # type: ignore[attr-defined]
+        return bool(loaded and any(not tr.isEmpty() for tr in loaded))
+    except Exception as exc:  # pragma: no cover
+        _log("install_spanish_translations failed", repr(exc))
+        return False
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
@@ -737,6 +773,8 @@ def main(argv: list[str] | None = None) -> int:
     qapp.setOrganizationName(APP_ID)
     qapp.setApplicationVersion(__version__)
     qapp.setQuitOnLastWindowClosed(False)
+    # Textos propios de Qt en español (botones Sí/No/Aceptar/Cancelar, menús contextuales...)
+    install_spanish_translations(qapp)
     try:
         qapp.setStyleSheet(theme.build_qss())
         qapp.setFont(QFont(theme.preferred_font(), 10))
