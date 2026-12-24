@@ -30,11 +30,12 @@ from .ui.settings_dialog import SettingsDialog
 from .ui.toast import ToastManager
 from .video_recorder import Recorder, RecorderError, RecordingResult, preload
 
-CAPTURE_KINDS = ("browser_page", "region", "fullscreen", "window", "video")
+CAPTURE_KINDS = ("browser_page", "region", "freeform", "fullscreen", "window", "video")
 _CAPTURE_ALIASES = {
     "page": "browser_page", "pagina": "browser_page", "browser": "browser_page", "browser_page": "browser_page",
     "fullpage": "browser_page",
     "region": "region", "región": "region",
+    "freeform": "freeform", "libre": "freeform",
     "screen": "fullscreen", "fullscreen": "fullscreen", "pantalla": "fullscreen",
     "window": "window", "ventana": "window",
     "video": "video", "vídeo": "video",
@@ -143,6 +144,7 @@ class EasyCaptureApp(QObject):
         menu.addSeparator()
         for kind, label, icon_name in (
             ("region", "Capturar región", "region"),
+            ("freeform", "Capturar forma libre", "lasso"),
             ("fullscreen", "Capturar pantalla completa", "screen"),
             ("window", "Capturar ventana activa", "window"),
             ("scroll", "Pantalla con scroll", "page"),
@@ -394,8 +396,8 @@ class EasyCaptureApp(QObject):
 
     def _begin_capture(self, kind: str) -> None:
         _log("begin_capture", kind)
-        if kind == "region":
-            self._start_region()
+        if kind in ("region", "freeform"):
+            self._start_region(kind == "freeform")
             return
         if kind == "video":
             self._start_recording()
@@ -403,20 +405,21 @@ class EasyCaptureApp(QObject):
         self._set_busy(True)
         self._run_worker(kind, {})
 
-    def _start_region(self) -> None:
+    def _start_region(self, freeform: bool = False) -> None:
         def done(result) -> None:
             if result is None:
                 self._on_region_cancelled()
                 return
-            shot, rect = result
+            shot, rect, points = result
             self._set_busy(True)
-            self._run_worker("region", {"shot": shot, "region": rect})
+            # En la propia selección se puede cambiar entre rectángulo y forma libre
+            self._run_worker("freeform" if points else "region", {"shot": shot, "region": rect, "points": points})
 
-        self.region_selector.start(done)
+        self.region_selector.start(done, freeform=freeform)
 
     def _on_region_cancelled(self) -> None:
         self._restore_main()
-        self.window.set_status("Captura de región cancelada.", "")
+        self.window.set_status("Captura cancelada.", "")
 
     def _run_worker(self, kind: str, extra: dict) -> None:
         settings_snapshot = replace(self.settings)
@@ -427,7 +430,7 @@ class EasyCaptureApp(QObject):
             try:
                 outcome = capture_service.capture_from_request(
                     kind, settings_snapshot, own_pids,
-                    region=extra.get("region"), shot=extra.get("shot"), log=_log,
+                    region=extra.get("region"), points=extra.get("points"), shot=extra.get("shot"), log=_log,
                 )
             except Exception as exc:  # pragma: no cover
                 _log("worker unexpected error", repr(exc))
@@ -519,7 +522,7 @@ class EasyCaptureApp(QObject):
                 begin(result[1])
 
         if self.settings.video_area == "region":
-            self.region_selector.start(chosen)
+            self.region_selector.start(chosen, shapes=False)
         else:
             begin(winapi.monitor_at_point(*winapi.get_cursor_pos()).rect)
 
@@ -638,7 +641,7 @@ class EasyCaptureApp(QObject):
 
             with Image.open(path) as img:
                 img.load()
-                ok = winapi.set_clipboard_image(img.convert("RGB"))
+                ok = winapi.set_clipboard_image(img if img.mode == "RGBA" else img.convert("RGB"))
         except Exception as exc:
             _log("copy failed", repr(exc))
             ok = False
@@ -804,7 +807,7 @@ Uso: easy_capture [opciones]
 
 Opciones:
   --minimized            Inicia minimizado en la bandeja del sistema
-  --capture <tipo>       Captura al arrancar: page | region | fullscreen | window | video
+  --capture <tipo>       Captura al arrancar: page | region | freeform | fullscreen | window | video
   --selftest             Comprueba el funcionamiento interno y sale (diagnóstico)
   --version              Muestra la versión
   --help                 Muestra esta ayuda

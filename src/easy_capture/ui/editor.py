@@ -11,7 +11,7 @@ from PySide6.QtGui import (
     QColor, QFont, QFontMetricsF, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu,
+    QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu,
     QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 from PySide6.QtWidgets import QSizePolicy
@@ -187,6 +187,37 @@ def free_text_rect(ann: dict) -> QRectF:
     return QRectF(ann["x"], ann["y"], max(w, fm.averageCharWidth()), fm.lineSpacing() * len(lines))
 
 
+def step_radius(ann: dict) -> float:
+    return float(ann["size"]) * 0.95
+
+
+def step_rect(ann: dict) -> QRectF:
+    r = step_radius(ann)
+    return QRectF(ann["x"] - r, ann["y"] - r, 2 * r, 2 * r)
+
+
+def paint_step(p: QPainter, ann: dict, color: QColor) -> None:
+    """Círculo con un número, para explicar procedimientos paso a paso."""
+    r, center = step_radius(ann), QPointF(ann["x"], ann["y"])
+    ink = contrast_color(color)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(ink)  # reborde: se distingue sobre cualquier fondo
+    p.drawEllipse(center, r, r)
+    p.setBrush(color)
+    p.drawEllipse(center, r * 0.9, r * 0.9)
+    path = QPainterPath()
+    path.addText(QPointF(0, 0), text_font(100), str(ann["n"]))
+    box = path.boundingRect()
+    # El número se ajusta al círculo aunque tenga varias cifras
+    scale = min(r * 0.92 / box.height(), r * 1.3 / box.width())
+    p.save()
+    p.translate(center)
+    p.scale(scale, scale)
+    p.translate(-box.center())
+    p.fillPath(path, ink)
+    p.restore()
+
+
 def ann_rect(ann: dict) -> QRectF:
     return QRectF(QPointF(ann["x1"], ann["y1"]), QPointF(ann["x2"], ann["y2"])).normalized()
 
@@ -248,6 +279,8 @@ def paint_annotation(p: QPainter, ann: dict, scale: float, line_w: float, image:
         for x, y in pts[1:]:
             path.lineTo(x, y)
         p.drawPath(path)
+    elif kind == "step":
+        paint_step(p, ann, color)
     elif kind in COVER_TYPES:
         # Píxeles enteros: un borde suavizado dejaría entrever lo de debajo
         r = ann_rect(ann).toAlignedRect().intersected(image.rect())
@@ -433,6 +466,8 @@ def annotation_hit(ann: dict, x: float, y: float, reach: float, line_w: float) -
         return r.contains(pt) or (kind == "bubble" and bubble_path(r, float(ann["size"])).contains(pt))
     if kind in COVER_TYPES:
         return ann_rect(ann).adjusted(-reach, -reach, reach, reach).contains(pt)
+    if kind == "step":
+        return math.hypot(x - ann["x"], y - ann["y"]) <= step_radius(ann) + reach
     w = float(ann["size"]) if kind == "marker" else float(ann.get("line_w", line_w)) * float(ann.get("wmul", 1.0))
     if kind == "arrow" and math.hypot(x - ann["x2"], y - ann["y2"]) <= w * 3 + reach:
         return True  # punta
@@ -449,6 +484,8 @@ def annotation_bounds(ann: dict, line_w: float) -> QRectF:
         return bubble_path(r, float(ann["size"])).boundingRect() if kind == "bubble" else r
     if kind in COVER_TYPES:
         return ann_rect(ann)
+    if kind == "step":
+        return step_rect(ann)
     xs, ys = zip(*_polyline(ann))
     m = float(ann["size"]) / 2 if kind == "marker" else line_w
     return QRectF(QPointF(min(xs), min(ys)), QPointF(max(xs), max(ys))).adjusted(-m, -m, m, m)
@@ -460,6 +497,8 @@ def edit_box(ann: dict) -> QRectF:
     kind = ann["type"]
     if kind == "text":
         return free_text_rect(ann)
+    if kind == "step":
+        return step_rect(ann)
     if kind in BOX_TYPES:
         return box_geometry(ann)[0]
     if "points" in ann:
@@ -473,8 +512,8 @@ def handles(ann: dict) -> dict[str, QPointF]:
     if ann["type"] == "arrow":
         return {"p1": QPointF(ann["x1"], ann["y1"]), "p2": QPointF(ann["x2"], ann["y2"])}
     r = edit_box(ann)
-    if ann["type"] == "text":
-        return {"rb": r.bottomRight()}  # cambia el tamaño de la letra
+    if ann["type"] in ("text", "step"):
+        return {"rb": r.bottomRight()}  # cambia el tamaño de la letra o del círculo
     if "points" in ann and len(ann["points"]) < 2:
         return {}
     cx, cy = r.center().x(), r.center().y()
@@ -497,6 +536,11 @@ def resize_annotation(ann: dict, part: str, dx: float, dy: float) -> dict:
     r = edit_box(ann)
     if ann["type"] == "text":
         ratio = max((r.width() + dx) / r.width(), (r.height() + dy) / r.height())
+        out["size"] = max(8.0, min(400.0, ann["size"] * ratio))
+        return out
+    if ann["type"] == "step":
+        # El centro no se mueve: sigue señalando al mismo sitio
+        ratio = (r.width() + 2 * max(dx, dy)) / r.width()
         out["size"] = max(8.0, min(400.0, ann["size"] * ratio))
         return out
     left, top, right, bottom = r.left(), r.top(), r.right(), r.bottom()
@@ -549,6 +593,7 @@ class EditorCanvas(QWidget):
         self._hover: dict | None = None  # anotación bajo el cursor
         self._erase_from: tuple[float, float] | None = None
         self._erased = False
+        self._first_step = 1  # número del próximo círculo si no hay ninguno puesto
         self.setMouseTracking(True)
 
     @property
@@ -642,6 +687,7 @@ class EditorCanvas(QWidget):
 
     def reset(self, image: QImage) -> None:
         """Nueva imagen de partida (tras guardar): sin anotaciones ni historial."""
+        self._first_step = self.next_step()  # tras guardar se sigue contando
         self.image = image
         self.annotations = []
         self._undo.clear()
@@ -693,12 +739,45 @@ class EditorCanvas(QWidget):
 
     def _new_ann(self, kind: str, **fields) -> dict:
         ann = {"type": kind, "color": self.color, "wmul": self.wmul}
-        if kind in TEXT_TYPES or kind == "pixelate":
+        if kind in (*TEXT_TYPES, "pixelate", "step"):
             ann["size"] = font_px_for(self.image.size(), self.wmul)
         if kind in TEXT_TYPES:
             ann["text"] = ""
         ann.update(fields)
         return ann
+
+    # --- numeración ----------------------------------------------------------------
+    def next_step(self) -> int:
+        return max((a["n"] + 1 for a in self.annotations if a["type"] == "step"), default=self._first_step)
+
+    def set_step_number(self, ann: dict, number: int) -> None:
+        """Cambia el número de un círculo; los siguientes que se pongan continúan desde el mayor."""
+        if number != ann["n"]:
+            self._push_undo()
+            self._replace(ann, {**ann, "n": number})
+            self.changed.emit()
+
+    def _close_step_gap(self, removed: dict) -> None:
+        """Al quitar un círculo, los posteriores bajan un número para no dejar un hueco."""
+        steps = [a["n"] for a in self.annotations if a["type"] == "step"]
+        if removed["type"] == "step" and removed["n"] not in steps:
+            self.annotations = [
+                {**a, "n": a["n"] - 1} if a["type"] == "step" and a["n"] > removed["n"] else a
+                for a in self.annotations
+            ]
+
+    def _ask_step_number(self, ann: dict) -> None:
+        dialog = QInputDialog(self.window())
+        dialog.setWindowTitle("Numeración")
+        dialog.setLabelText("Número del círculo:")
+        dialog.setInputMode(QInputDialog.InputMode.IntInput)
+        dialog.setIntRange(1, 999)
+        dialog.setIntValue(ann["n"])
+        dialog.setOkButtonText("Aceptar")
+        dialog.setCancelButtonText("Cancelar")
+        winapi.set_dark_titlebar(int(dialog.winId()))
+        if dialog.exec():
+            self.set_step_number(ann, dialog.intValue())
 
     # --- recorte -----------------------------------------------------------------
     def crop_rect(self) -> QRect | None:
@@ -830,6 +909,7 @@ class EditorCanvas(QWidget):
             return False
         self._push_undo()
         self._replace(ann, None)
+        self._close_step_gap(ann)
         self.style_changed.emit()
         self.changed.emit()
         return True
@@ -898,6 +978,10 @@ class EditorCanvas(QWidget):
             if ann is not None and ann["type"] in TEXT_TYPES:
                 self._edit_text(ann)
                 return
+            if ann is not None and ann["type"] == "step":
+                self.select(ann)
+                self._ask_step_number(ann)
+                return
         self.mousePressEvent(event)
 
     # --- borrador ----------------------------------------------------------------
@@ -924,6 +1008,7 @@ class EditorCanvas(QWidget):
             self._push_undo()  # un arrastre entero se deshace de una vez
             self._erased = True
         self.annotations = [a for a in self.annotations if a is not ann]
+        self._close_step_gap(ann)
         self._set_hover(None)
         self.changed.emit()
         self.update()
@@ -1080,6 +1165,8 @@ class EditorCanvas(QWidget):
         if self.tool == "marker":
             size = font_px_for(self.image.size(), self.wmul) * 1.15
             self._draft = self._new_ann("marker", points=[(x, y)], size=size)
+        elif self.tool == "step":
+            self._draft = self._new_ann("step", x=x, y=y, n=self.next_step())
         elif self.tool == "pen":
             self._draft = self._new_ann("pen", points=[(x, y)])
         elif self.tool == "text":
@@ -1131,6 +1218,8 @@ class EditorCanvas(QWidget):
             px, py = pts[-1]
             if math.hypot(x - px, y - py) * self.scale >= 2.0:
                 pts.append((x, y))
+        elif self._draft["type"] == "step":
+            self._draft.update(x=x, y=y)  # se coloca al soltar
         else:
             self._apply_drag(self._draft, x, y, event.modifiers())
         self.update()
@@ -1164,6 +1253,9 @@ class EditorCanvas(QWidget):
             px, py = pts[-1]
             if math.hypot(x - px, y - py) * self.scale >= 2.0:
                 pts.append((x, y))
+            keep = True
+        elif kind == "step":
+            draft.update(x=x, y=y)
             keep = True
         elif kind in BOX_TYPES:
             self._apply_drag(draft, x, y, event.modifiers())
@@ -1448,6 +1540,9 @@ class EditorWindow(QWidget):
             ("btn_arrow", "arrow", "arrow", "Flecha (F)"),
             ("btn_pen", "pen", "pen", "Lápiz: dibujo a mano alzada (L)"),
             ("btn_marker", "marker", "marker", "Marcador fluorescente (M) · Mayús: línea recta"),
+            ("btn_step", "step", "step",
+             "Numeración (N) · cada clic pone el número siguiente; "
+             "con Seleccionar, doble clic en un círculo para cambiarlo"),
             ("btn_text", "text", "text", "Texto (T) · clic donde quieras escribir"),
             ("btn_bubble", "bubble", "bubble", "Bocadillo (B) · arrastra para dibujarlo y escribe"),
             ("btn_textbox", "textbox", "textbox", "Caja de texto (C) · arrastra para dibujarla y escribe"),
@@ -1776,7 +1871,7 @@ class EditorWindow(QWidget):
                 Qt.Key.Key_V: None, Qt.Key.Key_R: "rect", Qt.Key.Key_O: "ellipse", Qt.Key.Key_F: "arrow",
                 Qt.Key.Key_L: "pen", Qt.Key.Key_T: "text", Qt.Key.Key_B: "bubble", Qt.Key.Key_C: "textbox",
                 Qt.Key.Key_X: "crop", Qt.Key.Key_M: "marker", Qt.Key.Key_E: "eraser",
-                Qt.Key.Key_P: "pixelate", Qt.Key.Key_S: "redact",
+                Qt.Key.Key_P: "pixelate", Qt.Key.Key_N: "step", Qt.Key.Key_S: "redact",
             }
             if event.key() in tool_keys:
                 self._select_tool(tool_keys[event.key()])

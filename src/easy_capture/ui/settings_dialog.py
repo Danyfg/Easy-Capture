@@ -161,7 +161,7 @@ class SettingsDialog(QDialog):
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(8)
-        order = ("browser_page", "region", "fullscreen", "window", "video")
+        order = ("browser_page", "region", "freeform", "fullscreen", "window", "video")
         for i, action in enumerate(order):
             lbl = make_label(config.HOTKEY_LABELS.get(action, action), "fieldLabel")
             edit = HotkeyEdit("")

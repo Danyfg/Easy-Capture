@@ -231,6 +231,20 @@ def _draw(name: str, p: QPainter) -> None:
         p.scale(-1, 1)
         _draw("undo", p)
         p.restore()
+    elif name == "step":
+        p.drawEllipse(QRectF(3.2, 3.2, 17.6, 17.6))
+        p.drawPath(_poly([(10, 9.4), (12.6, 7.6), (12.6, 16.4)]))
+    elif name == "lasso":
+        q = QPainterPath()
+        q.moveTo(8, 17.5)
+        q.cubicTo(1.5, 15.5, 1.5, 6.5, 8.5, 5)
+        q.cubicTo(14, 3.6, 22, 5, 21, 10.5)
+        q.cubicTo(20.2, 15, 14, 14, 12.5, 17)
+        q.cubicTo(11.4, 19.6, 10, 18.4, 8, 17.5)
+        pen = p.pen()
+        pen.setDashPattern([2.6, 2.0])
+        p.setPen(pen)
+        p.drawPath(q)
     elif name == "export":
         p.drawPath(_poly([(12, 14.5), (12, 3.5)]))
         p.drawPath(_poly([(7.8, 7.7), (12, 3.5), (16.2, 7.7)]))

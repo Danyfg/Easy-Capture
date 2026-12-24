@@ -164,7 +164,7 @@ class MainWindow(QMainWindow):
         self.cards: dict[str, CaptureCard] = {}
         specs = [
             ("fullscreen", "Pantalla completa", "Todo el escritorio o el monitor actual", "screen", "#6FA8FF"),
-            ("region", "Región", "Arrastra para elegir qué capturar", "region", "#3DDC97"),
+            ("region", "Región", "Un rectángulo o una forma libre", "region", "#3DDC97"),
             ("window", "Ventana activa", "La ventana que tengas en primer plano", "window", "#FFB454"),
             ("scroll", "Pantalla con scroll", "Captura la web entera de arriba abajo", "page", "#B59BFF"),
             ("video", "Grabar vídeo", "Pantalla o región, con o sin audio", "video", "#FF7A88"),

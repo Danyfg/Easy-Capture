@@ -5,7 +5,7 @@ from typing import Callable
 
 from PIL import Image
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from .. import screen_capture, winapi
@@ -27,10 +27,12 @@ def pil_to_qimage(img: Image.Image) -> QImage:
 class RegionOverlay(QWidget):
     """Ventana de selección de una pantalla concreta."""
 
-    selected = Signal(object)  # (l, t, r, b) físicos globales
+    selected = Signal(object, object)  # (l, t, r, b) y contorno (o None), físicos globales
     cancelled = Signal()
+    shape_changed = Signal(bool)  # True: forma libre
 
-    def __init__(self, shot: DesktopShot, monitor: winapi.MonitorInfo, parent: QWidget | None = None):
+    def __init__(self, shot: DesktopShot, monitor: winapi.MonitorInfo, parent: QWidget | None = None,
+                 *, freeform: bool = False, shapes: bool = True):
         super().__init__(parent, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
         self.shot = shot
         self.monitor = monitor
@@ -61,6 +63,9 @@ class RegionOverlay(QWidget):
         crop = shot.crop_physical(monitor.rect).convert("RGB")
         self._qimg = pil_to_qimage(crop)
 
+        self.freeform = freeform
+        self._shapes = shapes  # ¿se ofrece cambiar de forma?
+        self._path: list[QPointF] = []
         self._dragging = False
         self._start: QPointF | None = None
         self._current: QPointF | None = None
@@ -88,6 +93,39 @@ class RegionOverlay(QWidget):
         b = max(self.monitor.top, min(self.monitor.bottom, b))
         return l, t, r, b
 
+    def _clamp(self, pos: QPointF) -> QPointF:
+        return QPointF(max(0.0, min(float(self._logical_w), pos.x())), max(0.0, min(float(self._logical_h), pos.y())))
+
+    # --- forma: rectángulo o libre
+    def set_freeform(self, on: bool) -> None:
+        self.freeform = on
+        self.update()
+
+    def _shape_buttons(self) -> list[tuple[QRectF, bool, str]]:
+        """Botones para cambiar de forma: (zona, ¿libre?, texto)."""
+        if not self._shapes:
+            return []
+        w, h, y = 124.0, 34.0, 74.0
+        x = self._logical_w / 2.0 - w
+        return [(QRectF(x, y, w, h), False, "Rectángulo"), (QRectF(x + w, y, w, h), True, "Forma libre")]
+
+    def _shape_at(self, pos: QPointF) -> bool | None:
+        return next((free for rect, free, _text in self._shape_buttons() if rect.contains(pos)), None)
+
+    def _add_point(self, pos: QPointF) -> None:
+        if not self._path or (pos - self._path[-1]).manhattanLength() >= 2:
+            self._path.append(pos)
+
+    def _finish_freeform(self) -> bool:
+        """Entrega el contorno; False si es demasiado pequeño para ser una forma."""
+        box = QPolygonF(self._path).boundingRect()
+        if len(self._path) < 3 or box.width() < 4 or box.height() < 4:
+            return False
+        rect = self._to_physical([(box.left(), box.top()), (box.right(), box.bottom())])
+        self._finish(rect, [(self.monitor.left + pt.x() * self._rx, self.monitor.top + pt.y() * self._ry)
+                            for pt in self._path])
+        return True
+
     def _selection_rect(self) -> QRectF | None:
         if not (self._dragging and self._start is not None and self._current is not None):
             return None
@@ -114,18 +152,26 @@ class RegionOverlay(QWidget):
             self._cancel()
             return
         if event.button() == Qt.MouseButton.LeftButton:
+            shape = self._shape_at(event.position())
+            if shape is not None:
+                self.shape_changed.emit(shape)
+                return
             self._dragging = True
+            self._path = [self._clamp(event.position())]
             self._start = event.position()
             self._current = event.position()
             self.update()
             event.accept()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        pos = event.position()
-        pos = QPointF(max(0.0, min(float(self._logical_w), pos.x())), max(0.0, min(float(self._logical_h), pos.y())))
+        pos = self._clamp(event.position())
         self._current = pos
         if not self._dragging:
             self._start = None
+            over = self._shape_at(pos) is not None
+            self.setCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.CrossCursor)
+        elif self.freeform:
+            self._add_point(pos)
         self.update()
         event.accept()
 
@@ -133,10 +179,13 @@ class RegionOverlay(QWidget):
         if event.button() != Qt.MouseButton.LeftButton or not self._dragging:
             return
         self._dragging = False
-        self._current = QPointF(
-            max(0.0, min(float(self._logical_w), event.position().x())),
-            max(0.0, min(float(self._logical_h), event.position().y())),
-        )
+        self._current = self._clamp(event.position())
+        if self.freeform:
+            self._add_point(self._current)
+            if not self._finish_freeform():
+                self._path = []  # un clic suelto: se puede volver a dibujar
+                self.update()
+            return
         rect = QRectF(self._start, self._current).normalized() if self._start is not None else None
         self.update()
         if rect is not None and rect.width() >= 4 and rect.height() >= 4:
@@ -148,6 +197,11 @@ class RegionOverlay(QWidget):
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_Escape:
             self._cancel()
+        elif event.key() == Qt.Key.Key_Space and self._shapes:
+            if not self._dragging:
+                self.shape_changed.emit(not self.freeform)
+        elif self.freeform:
+            super().keyPressEvent(event)
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             rect = self._selection_rect()
             if rect is not None and rect.width() >= 4 and rect.height() >= 4:
@@ -161,11 +215,11 @@ class RegionOverlay(QWidget):
             self.cancelled.emit()
         super().closeEvent(event)
 
-    def _finish(self, rect: tuple[int, int, int, int]) -> None:
+    def _finish(self, rect: tuple[int, int, int, int], points: list[tuple[float, float]] | None = None) -> None:
         if self._done:
             return
         self._done = True
-        self.selected.emit(rect)
+        self.selected.emit(rect, points)
 
     def _cancel(self) -> None:
         if self._done:
@@ -183,10 +237,15 @@ class RegionOverlay(QWidget):
 
         sel = self._selection_rect()
         full = QRectF(0, 0, self._logical_w, self._logical_h)
+        if self.freeform and self._dragging and len(self._path) > 1:
+            self._paint_freeform(p, full)
+            p.end()
+            return
         if sel is None or sel.width() < 1 or sel.height() < 1:
             p.fillRect(full, DIM)
             self._paint_crosshair(p)
             self._paint_hint(p)
+            self._paint_shape_buttons(p)
             p.end()
             return
 
@@ -234,6 +293,38 @@ class RegionOverlay(QWidget):
         self._paint_badge(p, sel, label)
         p.end()
 
+    def _paint_freeform(self, p: QPainter, full: QRectF) -> None:
+        shape = QPainterPath()
+        shape.setFillRule(Qt.FillRule.OddEvenFill)  # igual que el recorte final
+        shape.addPolygon(QPolygonF(self._path))
+        shape.closeSubpath()
+        dim = QPainterPath()
+        dim.addRect(full)
+        p.fillPath(dim.subtracted(shape), DIM)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        # La línea que cerrará la forma, discontinua
+        p.setPen(QPen(QColor(168, 186, 255, 150), 1.4, Qt.PenStyle.DashLine))
+        p.drawLine(self._path[-1], self._path[0])
+        p.setPen(QPen(ACCENT_LIGHT, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.drawPolyline(QPolygonF(self._path))
+
+    def _paint_shape_buttons(self, p: QPainter) -> None:
+        buttons = self._shape_buttons()
+        if not buttons:
+            return
+        box = buttons[0][0].united(buttons[1][0])
+        p.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
+        p.setBrush(QColor(14, 17, 26, 225))
+        p.drawRoundedRect(box.adjusted(-3, -3, 3, 3), 10, 10)
+        for rect, free, text in buttons:
+            active = free == self.freeform
+            if active:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(ACCENT)
+                p.drawRoundedRect(rect, 8, 8)
+            p.setPen(QColor("#FFFFFF" if active else "#B9C3DA"))
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+
     def _paint_badge(self, p: QPainter, sel: QRectF, text: str) -> None:
         font = QFont(preferred_font())
         font.setPointSizeF(10.0)
@@ -275,6 +366,8 @@ class RegionOverlay(QWidget):
         font.setWeight(QFont.Weight.DemiBold)
         p.setFont(font)
         text = "Arrastra para seleccionar la región   ·   Clic para capturar esta pantalla   ·   Esc para cancelar"
+        if self.freeform:
+            text = "Dibuja el contorno de lo que quieras capturar y suelta   ·   Esc para cancelar"
         fm = p.fontMetrics()
         tw = fm.horizontalAdvance(text) + 36
         th = fm.height() + 18
@@ -298,13 +391,16 @@ class RegionSelector(QObject):
         super().__init__(parent)
         self._overlays: list[RegionOverlay] = []
         self._shot: DesktopShot | None = None
-        self._callback: Callable[[tuple[DesktopShot, tuple[int, int, int, int]] | None], None] | None = None
+        self._callback: Callable[[tuple | None], None] | None = None
 
     @property
     def active(self) -> bool:
         return bool(self._overlays)
 
-    def start(self, callback: Callable[[tuple[DesktopShot, tuple[int, int, int, int]] | None], None]) -> bool:
+    def start(self, callback: Callable[[tuple | None], None], *, freeform: bool = False, shapes: bool = True) -> bool:
+        """Llama a `callback` con (captura, rectángulo, contorno o None), o con None si se cancela.
+
+        `shapes`: permite cambiar entre rectángulo y forma libre."""
         try:
             shot = screen_capture.capture_desktop()
         except Exception:
@@ -314,7 +410,8 @@ class RegionSelector(QObject):
         self._callback = callback
         self._overlays = []
         for monitor in winapi.monitors():
-            ov = RegionOverlay(shot, monitor)
+            ov = RegionOverlay(shot, monitor, freeform=freeform, shapes=shapes)
+            ov.shape_changed.connect(self._on_shape_changed)
             ov.selected.connect(self._on_selected)
             ov.cancelled.connect(self._on_cancelled)
             self._overlays.append(ov)
@@ -335,6 +432,10 @@ class RegionSelector(QObject):
         active.grabKeyboard()
         return True
 
+    def _on_shape_changed(self, freeform: bool) -> None:
+        for ov in self._overlays:
+            ov.set_freeform(freeform)
+
     def _close_all(self) -> None:
         overlays = self._overlays
         self._overlays = []
@@ -346,13 +447,13 @@ class RegionSelector(QObject):
             ov.hide()
             ov.deleteLater()
 
-    def _on_selected(self, rect) -> None:
+    def _on_selected(self, rect, points=None) -> None:
         shot, cb = self._shot, self._callback
         self._shot = None
         self._callback = None
         self._close_all()
         if cb is not None and shot is not None:
-            cb((shot, tuple(int(v) for v in rect)))
+            cb((shot, tuple(int(v) for v in rect), points))
 
     def _on_cancelled(self) -> None:
         cb = self._callback

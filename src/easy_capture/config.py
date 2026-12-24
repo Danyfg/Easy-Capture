@@ -17,6 +17,7 @@ RUNTIME_FILE = "runtime.json"
 
 DEFAULT_HOTKEYS = {
     "region": "Ctrl+Alt+R",
+    "freeform": "Ctrl+Alt+L",
     "fullscreen": "Ctrl+Alt+P",
     "window": "Ctrl+Alt+W",
     "browser_page": "Ctrl+Alt+F",
@@ -26,6 +27,7 @@ DEFAULT_HOTKEYS = {
 HOTKEY_LABELS = {
     "browser_page": "Pantalla con scroll",
     "region": "Capturar región",
+    "freeform": "Capturar forma libre",
     "fullscreen": "Capturar pantalla completa",
     "window": "Capturar ventana activa",
     "video": "Grabar vídeo / detener",
@@ -160,6 +162,7 @@ def update_runtime(**changes: Any) -> dict:
 KIND_LABELS = {
     "fullscreen": "Pantalla completa",
     "region": "Región",
+    "freeform": "Forma libre",
     "window": "Ventana",
     "browser_page": "Pantalla con scroll",
     "video": "Vídeo",
@@ -168,6 +171,7 @@ KIND_LABELS = {
 _KIND_PREFIX = {
     "fullscreen": "Captura_pantalla",
     "region": "Captura_region",
+    "freeform": "Captura_libre",
     "window": "Captura_ventana",
     "browser_page": "Pagina_web",
     "video": "Video",

@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from . import browser, config, paths, screen_capture, winapi
 from .browser import BrowserError
@@ -170,6 +170,31 @@ def capture_region(settings: config.Settings, region: tuple[int, int, int, int],
     return _finalize(image, "region", settings)
 
 
+def cut_out(image: Image.Image, points: list[tuple[float, float]]) -> Image.Image:
+    """Deja solo lo que hay dentro del contorno; el resto queda transparente.
+
+    Lo de fuera se pinta además de blanco: así no viaja escondido en el archivo y los
+    programas que no entienden la transparencia muestran un fondo limpio."""
+    k = 4 if image.width * image.height <= 4_000_000 else 2  # borde suavizado
+    mask = Image.new("L", (image.width * k, image.height * k), 0)
+    ImageDraw.Draw(mask).polygon([(x * k, y * k) for x, y in points], fill=255)
+    mask = mask.reduce(k)
+    out = Image.composite(image.convert("RGB"), Image.new("RGB", image.size, "white"), mask)
+    out.putalpha(mask)
+    return out
+
+
+def capture_freeform(
+    settings: config.Settings, region: tuple[int, int, int, int], points: list[tuple[float, float]], shot: DesktopShot
+) -> CaptureOutcome:
+    """Recorta un contorno dibujado a mano (coordenadas físicas globales)."""
+    left, top, right, bottom = region
+    if right - left < 2 or bottom - top < 2 or len(points) < 3:
+        return _fail("freeform", "La forma dibujada es demasiado pequeña.", "region_too_small")
+    image = shot.crop_physical(region)
+    return _finalize(cut_out(image, [(x - left, y - top) for x, y in points]), "freeform", settings)
+
+
 def capture_active_window(
     settings: config.Settings,
     own_pids: set[int],
@@ -256,6 +281,7 @@ def capture_from_request(
     own_pids: set[int],
     *,
     region: tuple[int, int, int, int] | None = None,
+    points: list[tuple[float, float]] | None = None,
     shot: DesktopShot | None = None,
     exclude_hwnds: set[int] | None = None,
     log=None,
@@ -267,6 +293,10 @@ def capture_from_request(
         if region is None or shot is None:
             return _fail("region", "No se seleccionó ninguna región.", "region_too_small")
         return capture_region(settings, region, shot)
+    if kind == "freeform":
+        if region is None or shot is None or not points:
+            return _fail("freeform", "No se dibujó ninguna forma.", "region_too_small")
+        return capture_freeform(settings, region, points, shot)
     if kind == "window":
         return capture_active_window(settings, own_pids, exclude_hwnds, log=log)
     if kind in ("browser_page", "scroll"):

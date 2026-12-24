@@ -11,12 +11,13 @@ Easy Capture es una aplicación de escritorio para Windows que hace fácil captu
 - **Pantalla con scroll** (`Ctrl+Alt+F`). Detecta el navegador en primer plano y une las capturas automáticamente. Funciona con Chrome, Edge, Brave, Opera y Vivaldi. En Firefox busca el documento visible mediante la accesibilidad de Windows.
 - **Pantalla completa** (`Ctrl+Alt+P`): todos los monitores o solo el monitor donde está el cursor (configurable).
 - **Región** (`Ctrl+Alt+R`): arrastra para elegir el área; `Esc` cancela.
+- **Forma libre** (`Ctrl+Alt+L`): dibuja a mano el contorno de lo que quieras capturar; lo de fuera queda transparente. También se llega desde **Región**, con los botones de arriba o la barra espaciadora.
 - **Grabar vídeo** (`Ctrl+Alt+V` para empezar y para detener): pantalla completa o una región, en MP4. El sonido del equipo y el micrófono se activan por separado; con los dos apagados se graba sin audio. Incluye pausa, y los controles no salen en el vídeo.
 - **Exportar e imprimir**: clic derecho en una captura reciente (o los botones del editor) para guardarla en PDF, JPG, WebP o PNG, o imprimirla. Las capturas largas se reparten en páginas A4. Los vídeos se exportan a MP4 o a GIF animado (12,5 imágenes/s, 960 px de ancho como máximo, sin sonido).
 - **Ventana activa** (`Ctrl+Alt+W`): la ventana que tengas en primer plano, sin sombras.
 - **Retardo** de 0, 1, 3, 5 o 10 segundos.
 - **Copiar al portapapeles** automáticamente, **sonido** de obturador y **aviso flotante** con acciones (Copiar · Abrir · Carpeta). El aviso no roba el foco.
-- **Editor integrado**: seleccionar (`V`: mover, cambiar tamaño, color y grosor, corregir textos con doble clic, eliminar con `Supr`), pixelar (`P`), tapar con color sólido (`S`), rehacer (`Ctrl+Y`), recortar (`X`: arrastra la zona, ajusta los bordes y confirma con `Intro`), rectángulo (`R`), círculo/elipse (`O`), flecha (`F`), lápiz (`L`), marcador fluorescente (`M`; `Mayús` lo hace recto), borrador de anotaciones (`E`), texto (`T`), bocadillo (`B`) y caja de texto (`C`); paleta de colores con color personalizado y grosor (fino, medio, grueso; también ajusta el tamaño del texto). `Mayús` dibuja cuadrados y círculos perfectos; `Esc` o un clic fuera terminan de escribir un texto. Además: exportar (PDF, JPG, WebP o PNG), imprimir (`Ctrl+P`), deshacer, zoom/ajustar, copiar, guardar (con las anotaciones incrustadas), abrir carpeta y enviar a la papelera de reciclaje.
+- **Editor integrado**: seleccionar (`V`: mover, cambiar tamaño, color y grosor, corregir textos con doble clic, eliminar con `Supr`), pixelar (`P`), tapar con color sólido (`S`), rehacer (`Ctrl+Y`), recortar (`X`: arrastra la zona, ajusta los bordes y confirma con `Intro`), rectángulo (`R`), círculo/elipse (`O`), flecha (`F`), lápiz (`L`), marcador fluorescente (`M`; `Mayús` lo hace recto), borrador de anotaciones (`E`), numeración (`N`: cada clic pone el círculo siguiente, 1, 2, 3…; al quitar uno, los demás se renumeran; doble clic con Seleccionar cambia el número), texto (`T`), bocadillo (`B`) y caja de texto (`C`); paleta de colores con color personalizado y grosor (fino, medio, grueso; también ajusta el tamaño del texto). `Mayús` dibuja cuadrados y círculos perfectos; `Esc` o un clic fuera terminan de escribir un texto. Además: exportar (PDF, JPG, WebP o PNG), imprimir (`Ctrl+P`), deshacer, zoom/ajustar, copiar, guardar (con las anotaciones incrustadas), abrir carpeta y enviar a la papelera de reciclaje.
 - **Bandeja del sistema**: se cierra a la bandeja y sigue lista para capturar. Clic en el icono muestra/oculta la ventana; el menú contextual permite capturar, abrir el modo captura, abrir la carpeta o salir.
 - **Instancia única**: si vuelves a abrir Easy Capture, la instancia existente se muestra en lugar de duplicarse.
 - **Ajustes** persistentes: carpeta de destino, portapapeles, sonido, monitores, retardo, atajos globales, notificación, inicio con Windows.
@@ -48,6 +49,8 @@ Las páginas de más de 16000 px de alto se limitan a esa altura (se avisa en el
 | Capturar pantalla completa | `Ctrl+Alt+P` |
 | Capturar región | `Ctrl+Alt+R` |
 | Capturar ventana activa | `Ctrl+Alt+W` |
+| Capturar forma libre | `Ctrl+Alt+L` |
+| Grabar vídeo / detener | `Ctrl+Alt+V` |
 
 Todos son configurables en **Ajustes → Atajos de teclado globales** (deben incluir Ctrl, Alt o Win). Si otra aplicación ya usa una combinación, Easy Capture lo avisa.
 
@@ -61,7 +64,7 @@ En el editor: `Ctrl+Z` deshacer, `Ctrl+S` guardar, `Ctrl+C` copiar, `Esc` cancel
 EasyCapture.exe [opciones]
 
   --minimized            Inicia minimizado en la bandeja del sistema
-  --capture <tipo>       Captura al arrancar: page | region | fullscreen | window
+  --capture <tipo>       Captura al arrancar: page | region | freeform | fullscreen | window | video
   --selftest             Comprueba el funcionamiento interno y sale (diagnóstico)
   --version              Muestra la versión
   --help                 Muestra la ayuda
