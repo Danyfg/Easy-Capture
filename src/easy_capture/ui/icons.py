@@ -231,6 +231,20 @@ def _draw(name: str, p: QPainter) -> None:
         p.scale(-1, 1)
         _draw("undo", p)
         p.restore()
+    elif name == "ocr":
+        for x, y, dx, dy in ((3.5, 3.5, 1, 1), (20.5, 3.5, -1, 1), (3.5, 20.5, 1, -1), (20.5, 20.5, -1, -1)):
+            p.drawPath(_poly([(x, y + 4 * dy), (x, y), (x + 4 * dx, y)]))
+        p.drawPath(_poly([(8, 9), (8, 8), (16, 8), (16, 9)]))
+        p.drawPath(_poly([(12, 8), (12, 16.5)]))
+    elif name == "shield":
+        q = QPainterPath()
+        q.moveTo(12, 3)
+        q.lineTo(19.5, 6)
+        q.cubicTo(19.8, 13, 17.5, 18, 12, 21)
+        q.cubicTo(6.5, 18, 4.2, 13, 4.5, 6)
+        q.closeSubpath()
+        p.drawPath(q)
+        p.drawPath(_poly([(8.8, 12), (11.2, 14.4), (15.4, 9.6)]))
     elif name == "step":
         p.drawEllipse(QRectF(3.2, 3.2, 17.6, 17.6))
         p.drawPath(_poly([(10, 9.4), (12.6, 7.6), (12.6, 16.4)]))

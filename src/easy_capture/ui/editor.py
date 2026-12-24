@@ -16,9 +16,10 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtWidgets import QSizePolicy
 
-from .. import capture_service, winapi
+from .. import capture_service, config, ocr, sensitive, winapi
 from ..exporter import IMAGE_FORMATS
 from . import dialogs, icons
+from .reading import ReadTask, TextDialog
 from .theme import COLORS, preferred_font
 from .widgets import make_button, make_label, set_prop
 
@@ -684,6 +685,19 @@ class EditorCanvas(QWidget):
         self._push_undo()
         self.annotations.append(ann)
         self.changed.emit()
+
+    def add_covers(self, boxes: list[tuple[int, int, int, int]], style: str) -> None:
+        """Tapa varias zonas de una vez; se deshace en un solo paso y cada una se puede retocar."""
+        self._push_undo()
+        for left, top, right, bottom in boxes:
+            ann = {"type": style, "color": _last_style["redact_color"], "wmul": 1.0,
+                   "x1": float(left), "y1": float(top), "x2": float(right), "y2": float(bottom)}
+            if style == "pixelate":
+                # Bloques casi tan altos como la letra: no se puede adivinar el texto
+                ann["size"] = max(8.0, (bottom - top) * 0.7)
+            self.annotations.append(ann)
+        self.changed.emit()
+        self.update()
 
     def reset(self, image: QImage) -> None:
         """Nueva imagen de partida (tras guardar): sin anotaciones ni historial."""
@@ -1386,10 +1400,11 @@ class EditorWindow(QWidget):
         self.canvas.style_changed.connect(self._sync_style)
         self.scroll.setWidget(self.canvas)
         self.scroll.viewport().installEventFilter(self)
-        outer.addWidget(self._build_bar())
+        top_bar = self._build_bar()
+        outer.addWidget(top_bar)
         tools_bar = self._build_tools_bar()
         outer.addWidget(tools_bar)
-        self.setMinimumWidth(max(860, tools_bar.minimumSizeHint().width() + 24))
+        self.setMinimumWidth(max(860, *(bar.minimumSizeHint().width() + 24 for bar in (top_bar, tools_bar))))
         outer.addWidget(self.scroll, 1)
 
         self._flash = QLabel(self)
@@ -1447,12 +1462,20 @@ class EditorWindow(QWidget):
         self.btn_zoom_in.setIconSize(QSize(16, 16))
         self.btn_zoom_in.clicked.connect(lambda: self.zoom_step(1.25))
         lay.addWidget(self.btn_zoom_in)
-        self.btn_fit = self._tool_btn("Ajustar", "zoom", False, "Ajustar a la ventana")
+        self.btn_fit = self._tool_btn("", "zoom", False, "Ajustar a la ventana")
         self.btn_fit.clicked.connect(self.zoom_fit)
         lay.addWidget(self.btn_fit)
 
         lay.addStretch(1)
 
+        self.btn_ocr = make_button("Copiar texto", "secondaryBtn", "ocr", "#DCE3F5", 16, bar)
+        self.btn_ocr.setToolTip("Leer el texto de la imagen para copiarlo")
+        self.btn_ocr.clicked.connect(self._read_text)
+        lay.addWidget(self.btn_ocr)
+        self.btn_hide = make_button("Ocultar datos", "secondaryBtn", "shield", "#DCE3F5", 16, bar)
+        self.btn_hide.setToolTip("Buscar correos, teléfonos, tarjetas… y taparlos. Qué se oculta se elige en Ajustes.")
+        self.btn_hide.clicked.connect(self._hide_sensitive)
+        lay.addWidget(self.btn_hide)
         self.btn_copy = make_button("Copiar", "secondaryBtn", "copy", "#DCE3F5", 16, bar)
         self.btn_copy.clicked.connect(self._copy)
         lay.addWidget(self.btn_copy)
@@ -1460,7 +1483,7 @@ class EditorWindow(QWidget):
         self.btn_export.setToolTip("Guardar una copia en PDF, JPG, WebP o PNG")
         self.btn_export.clicked.connect(self._show_export_menu)
         lay.addWidget(self.btn_export)
-        self.btn_print = make_button("Imprimir", "secondaryBtn", "print", "#DCE3F5", 16, bar)
+        self.btn_print = self._tool_btn("", "print", False, "")
         self.btn_print.setToolTip("Imprimir (Ctrl+P)")
         self.btn_print.clicked.connect(self._print)
         lay.addWidget(self.btn_print)
@@ -1748,6 +1771,56 @@ class EditorWindow(QWidget):
         if self.canvas.crop_sel is not None:
             self._apply_crop()
         return render_flat(self.canvas.image, self.canvas.annotations)
+
+    # --- leer texto y ocultar datos ------------------------------------------------
+    def _run_reader(self, work, on_done) -> None:
+        """Lee la imagen tal como se ve ahora, sin bloquear la ventana."""
+        self.canvas.finish_text()
+        image = self.canvas.image
+        pil = qimage_to_pil(render_flat(image, self.canvas.annotations))
+
+        def finished(result, error: str) -> None:
+            self._flash.hide()
+            self.btn_ocr.setEnabled(True)
+            self.btn_hide.setEnabled(True)
+            if error:
+                dialogs.show_error(self, "No se pudo leer la imagen", error)
+            elif self.canvas.image.cacheKey() != image.cacheKey():
+                self._show_flash("La imagen ha cambiado mientras se leía. Vuelve a intentarlo.", 3500)
+            else:
+                on_done(result)
+
+        self.btn_ocr.setEnabled(False)
+        self.btn_hide.setEnabled(False)
+        self._show_flash("Leyendo la imagen…", 60000)
+        ReadTask(lambda: work(pil), finished, self)
+
+    def _read_text(self) -> None:
+        def done(text: str) -> None:
+            if text:
+                TextDialog(text, self).exec()
+            else:
+                self._show_flash("No se ha encontrado texto en la imagen", 3000)
+
+        self._run_reader(ocr.read_text, done)
+
+    def _hide_sensitive(self) -> None:
+        s = self.settings or config.Settings()
+        types, words, style = sensitive.enabled(s.hide_skip), list(s.hide_words), s.hide_style
+        if not types and not words:
+            dialogs.show_info(self, "Nada que ocultar",
+                              "No hay ningún tipo de dato elegido.\n\nActívalos en Ajustes → Ocultar datos sensibles.")
+            return
+
+        def done(matches: list) -> None:
+            if not matches:
+                self._show_flash("No se han detectado datos sensibles. Repásalo tú también: puede escaparse alguno.", 5000)
+                return
+            self._select_tool(None)
+            self.canvas.add_covers([m.box for m in matches], style)
+            self._show_flash(f"Ocultado: {sensitive.summary(matches)}. Revisa que no falte nada y pulsa Guardar.", 7000)
+
+        self._run_reader(lambda image: sensitive.find(image, types, words), done)
 
     def _show_export_menu(self) -> None:
         menu = QMenu(self)

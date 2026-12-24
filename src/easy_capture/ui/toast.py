@@ -277,6 +277,8 @@ class ToastManager(QObject):
         if outcome.warning:
             extra = outcome.warning
             extra_obj = "toastWarn"
+        elif outcome.hint:
+            extra = outcome.hint
         body = f"{outcome.width} × {outcome.height} px  ·  {outcome.filename}"
         video = outcome.kind == "video"
         if video:

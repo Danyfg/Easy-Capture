@@ -302,6 +302,7 @@ class MainWindow(QMainWindow):
             card.folder_requested.connect(self.app.reveal_in_folder)
             card.export_requested.connect(self.app.exports.export_file)
             card.print_requested.connect(self.app.exports.print_file)
+            card.text_requested.connect(self.app.read_text)
             card.delete_requested.connect(lambda p: self.app.delete_capture(p, confirm=True))
             lay.addWidget(card)
             shown += 1

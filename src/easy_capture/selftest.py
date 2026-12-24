@@ -168,6 +168,22 @@ def run_selftest() -> int:
     except Exception as exc:
         bad("Exportación e impresión", repr(exc))
 
+    # Lector de texto y ocultación de datos
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+
+        from . import ocr, sensitive
+
+        sample = Image.new("RGB", (420, 60), "white")
+        ImageDraw.Draw(sample).text((12, 16), "Correo: prueba@ejemplo.com", "black", ImageFont.truetype("segoeui.ttf", 20))
+        text = ocr.read_text(sample)
+        if len(sensitive.find(sample, ["email"])) == 1:
+            good("Lector de texto y datos sensibles", text)
+        else:
+            bad("Lector de texto y datos sensibles", f"no se detectó el correo: {text!r}")
+    except Exception as exc:
+        bad("Lector de texto y datos sensibles", repr(exc))
+
     # 7) Navegadores instalados y navegador para el modo captura
     try:
         installed = browser.installed_browsers()

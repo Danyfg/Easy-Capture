@@ -108,6 +108,23 @@ def _save_image(image: Image.Image, settings: config.Settings, kind: str, log=No
     return str(path), error, warning
 
 
+def _hide_sensitive(image: Image.Image, settings: config.Settings, log=None) -> tuple[Image.Image, str, str]:
+    """Si está activado, tapa los datos antes de guardar y copiar. Devuelve (imagen, nota, aviso)."""
+    if not settings.hide_auto:
+        return image, "", ""
+    try:
+        from . import sensitive
+
+        matches = sensitive.find(image, sensitive.enabled(settings.hide_skip), settings.hide_words)
+        if not matches:
+            return image, "No se detectaron datos sensibles.", ""
+        note = f"Ocultado: {sensitive.summary(matches)}. Revisa que no falte nada."
+        return sensitive.cover(image, matches, settings.hide_style), note, ""
+    except Exception as exc:
+        log and log("hide failed", repr(exc))
+        return image, "", f"No se han ocultado los datos sensibles. {exc}"
+
+
 def _finalize(
     image: Image.Image,
     kind: str,
@@ -120,7 +137,9 @@ def _finalize(
 ) -> CaptureOutcome:
     t0 = time.perf_counter()
     label = config.KIND_LABELS.get(kind, "Captura")
+    image, hint, hide_warning = _hide_sensitive(image, settings, log)
     path, save_error, warning = _save_image(image, settings, kind, log=log)
+    warning = " ".join(filter(None, (hide_warning, warning)))
     clip = False
     if settings.copy_to_clipboard:
         try:
@@ -136,7 +155,7 @@ def _finalize(
     outcome = CaptureOutcome(
         ok=True, kind=kind, label=label, path=path,
         width=image.width, height=image.height, clip=clip,
-        url=url, title=title, method=method, warning=warning,
+        url=url, title=title, method=method, warning=warning, hint=hint,
     )
     try:
         config.add_history_entry(outcome.to_history())

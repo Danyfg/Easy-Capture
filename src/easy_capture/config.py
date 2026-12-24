@@ -53,6 +53,11 @@ class Settings:
     video_area: str = "fullscreen"  # fullscreen | region
     video_system_audio: bool = True
     video_microphone: bool = False
+    # Ocultar datos sensibles (los tipos están en sensitive.TYPES)
+    hide_auto: bool = False  # también al capturar, antes de guardar
+    hide_style: str = "redact"  # redact | pixelate
+    hide_skip: list[str] = field(default_factory=lambda: ["ip"])  # tipos que NO se ocultan
+    hide_words: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.output_dir:

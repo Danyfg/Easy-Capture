@@ -307,6 +307,7 @@ class RecentCard(ClickableFrame):
     folder_requested = Signal(str)
     export_requested = Signal(str, str)
     print_requested = Signal(str)
+    text_requested = Signal(str)
     delete_requested = Signal(str)
 
     THUMB_W, THUMB_H = 168, 98
@@ -367,6 +368,8 @@ class RecentCard(ClickableFrame):
         menu = QMenu(self)
         menu.addAction(icons.icon("zoom", "#DCE3F5", 16), "Reproducir" if self.is_video else "Abrir y editar", lambda: self.open_requested.emit(self.path))
         menu.addAction(icons.icon("copy", "#DCE3F5", 16), "Copiar vídeo" if self.is_video else "Copiar imagen", lambda: self.copy_requested.emit(self.path))
+        if not self.is_video:
+            menu.addAction(icons.icon("ocr", "#DCE3F5", 16), "Copiar texto…", lambda: self.text_requested.emit(self.path))
         menu.addAction(icons.icon("folder", "#DCE3F5", 16), "Abrir carpeta", lambda: self.folder_requested.emit(self.path))
         menu.addSeparator()
         sub = menu.addMenu(icons.icon("export", "#DCE3F5", 16), "Exportar como")

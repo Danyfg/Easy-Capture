@@ -13,6 +13,8 @@ Easy Capture es una aplicación de escritorio para Windows que hace fácil captu
 - **Región** (`Ctrl+Alt+R`): arrastra para elegir el área; `Esc` cancela.
 - **Forma libre** (`Ctrl+Alt+L`): dibuja a mano el contorno de lo que quieras capturar; lo de fuera queda transparente. También se llega desde **Región**, con los botones de arriba o la barra espaciadora.
 - **Grabar vídeo** (`Ctrl+Alt+V` para empezar y para detener): pantalla completa o una región, en MP4. El sonido del equipo y el micrófono se activan por separado; con los dos apagados se graba sin audio. Incluye pausa, y los controles no salen en el vídeo.
+- **Copiar el texto de una captura** (OCR): botón **Copiar texto** del editor o clic derecho en una captura reciente. Usa el lector de Windows, sin internet.
+- **Ocultar datos sensibles**: el botón **Ocultar datos** del editor busca correos, teléfonos, tarjetas, cuentas, documentos de identidad, contraseñas, nombres, direcciones y fechas de nacimiento, y los tapa. Unos se reconocen por su formato y otros por la etiqueta que llevan al lado o encima («Nombre», «Contraseña»…). En **Ajustes** se elige qué tipos se ocultan, palabras propias, si se tapan o se pixelan, y si se hace también automáticamente al capturar (desactivado de serie). La detección puede fallar: revisa siempre la imagen.
 - **Exportar e imprimir**: clic derecho en una captura reciente (o los botones del editor) para guardarla en PDF, JPG, WebP o PNG, o imprimirla. Las capturas largas se reparten en páginas A4. Los vídeos se exportan a MP4 o a GIF animado (12,5 imágenes/s, 960 px de ancho como máximo, sin sonido).
 - **Ventana activa** (`Ctrl+Alt+W`): la ventana que tengas en primer plano, sin sombras.
 - **Retardo** de 0, 1, 3, 5 o 10 segundos.

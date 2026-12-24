@@ -11,11 +11,11 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from .. import config, paths, winapi
+from .. import config, paths, sensitive, winapi
 from ..hotkeys import parse_hotkey
 from . import dialogs
 from .settings_widgets import HotkeyEdit
-from .widgets import ToggleRow, make_button, make_label, repolish
+from .widgets import ComboBox, ToggleRow, make_button, make_label, repolish
 
 
 class SettingsDialog(QDialog):
@@ -69,6 +69,7 @@ class SettingsDialog(QDialog):
         outer.addWidget(scroll, 1)
 
         self._build_capture_group()
+        self._build_sensitive_group()
         self._build_hotkeys_group()
         self._build_startup_group()
         self.body_layout.addStretch(1)
@@ -147,6 +148,48 @@ class SettingsDialog(QDialog):
         grid.setColumnStretch(1, 1)
         lay.addLayout(grid)
 
+    def _build_sensitive_group(self) -> None:
+        _frame, lay = self._group(
+            "Ocultar datos sensibles",
+            "Se usa con el botón «Ocultar datos» del editor. Todo se analiza en tu equipo, sin internet. "
+            "Puede escaparse algún dato: revisa la imagen antes de compartirla.",
+        )
+        self.sw_hide_auto = ToggleRow("Ocultarlos también al capturar", False)
+        self.sw_hide_auto.setToolTip("Se tapan antes de guardar y de copiar al portapapeles.")
+        lay.addWidget(self.sw_hide_auto)
+        self.hide_auto_note = make_label(
+            "Cada captura tardará unos segundos más y se guardará ya tapada: no se conserva la original. "
+            "No se aplica a los vídeos.", "groupDesc", wrap=True)
+        self.sw_hide_auto.toggled.connect(self.hide_auto_note.setVisible)
+        self.hide_auto_note.hide()
+        lay.addWidget(self.hide_auto_note)
+        lay.addWidget(self._separator())
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(26)
+        grid.setVerticalSpacing(10)
+        self.hide_switches: dict[str, ToggleRow] = {}
+        for i, (kind, names) in enumerate(sensitive.TYPES.items()):
+            self.hide_switches[kind] = ToggleRow(names[0], True)
+            grid.addWidget(self.hide_switches[kind], i // 2, i % 2)
+        for kind in ("name", "address", "birth"):
+            self.hide_switches[kind].setToolTip("Se reconocen por su etiqueta: «Nombre», «Dirección», «Fecha de nacimiento»…")
+        self.hide_switches["secret"].setToolTip("Lo que va detrás de «Contraseña:», «Clave:», «Token:»… y claves de API.")
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+        lay.addWidget(make_label("Palabras o nombres que ocultar siempre", "fieldLabel"))
+        self.hide_words_edit = QLineEdit()
+        self.hide_words_edit.setPlaceholderText("Separados por comas: tu nombre, tu calle, tu empresa…")
+        lay.addWidget(self.hide_words_edit)
+        row = QHBoxLayout()
+        row.addWidget(make_label("Cómo ocultarlos", "fieldLabel"), 1)
+        self.hide_style_combo = ComboBox()
+        for style, name in sensitive.STYLES.items():
+            self.hide_style_combo.addItem(name, style)
+        self.hide_style_combo.setFixedWidth(260)
+        row.addWidget(self.hide_style_combo)
+        lay.addLayout(row)
+
     def _build_hotkeys_group(self) -> None:
         frame, lay = self._group(
             "Atajos de teclado globales",
@@ -195,6 +238,11 @@ class SettingsDialog(QDialog):
         self.sw_allmon.setChecked(s.all_monitors)
         self.sw_toast.setChecked(s.show_toast)
         self.sw_hotkeys.setChecked(s.hotkeys_enabled)
+        self.sw_hide_auto.setChecked(s.hide_auto)
+        for kind, switch in self.hide_switches.items():
+            switch.setChecked(kind not in s.hide_skip)
+        self.hide_words_edit.setText(", ".join(s.hide_words))
+        self.hide_style_combo.setCurrentIndex(max(0, self.hide_style_combo.findData(s.hide_style)))
         for action, edit in self.hotkey_edits.items():
             edit.set_combo(s.hotkeys.get(action, ""))
         self._hotkeys_enabled_changed(s.hotkeys_enabled)
@@ -280,6 +328,10 @@ class SettingsDialog(QDialog):
             play_sound=self.sw_sound.isChecked(),
             all_monitors=self.sw_allmon.isChecked(),
             show_toast=self.sw_toast.isChecked(),
+            hide_auto=self.sw_hide_auto.isChecked(),
+            hide_skip=[kind for kind, switch in self.hide_switches.items() if not switch.isChecked()],
+            hide_words=[w.strip() for w in self.hide_words_edit.text().split(",") if w.strip()],
+            hide_style=self.hide_style_combo.currentData(),
             hotkeys_enabled=enabled,
             hotkeys=hotkeys,
         )

@@ -9,6 +9,8 @@ o simplemente:
 import importlib.util
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_submodules
+
 ROOT = Path(SPECPATH).resolve()
 ASSETS = ROOT / "assets"
 
@@ -67,6 +69,9 @@ hiddenimports = [
     "av",
     "pyaudiowpatch",
 ]
+
+# El lector de texto de Windows (los módulos nativos se cargan por nombre)
+hiddenimports += collect_submodules("winrt")
 
 # Módulos de Qt / biblioteca estándar que la aplicación no usa y que no hace falta arrastrar.
 # (numpy solo lo importan las funciones de mapa de bits de uiautomation, que no usamos)

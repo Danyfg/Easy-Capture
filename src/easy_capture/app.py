@@ -25,6 +25,7 @@ from .ui.editor import EditorWindow, _send_to_recycle_bin
 from .ui.main_window import MainWindow
 from .ui.exporting import ExportManager
 from .ui.overlay import RegionSelector
+from .ui.reading import ReadTask, TextDialog
 from .ui.recording import RecordBar, RecordDialog, RegionFrame
 from .ui.settings_dialog import SettingsDialog
 from .ui.toast import ToastManager
@@ -255,6 +256,8 @@ class EasyCaptureApp(QObject):
     def _apply_settings(self, new_settings: config.Settings) -> None:
         old = self.settings
         self.settings = new_settings
+        for editor in self._editors.values():
+            editor.settings = new_settings
         self.save_settings()
         if new_settings.output_dir != old.output_dir:
             try:
@@ -465,8 +468,7 @@ class EasyCaptureApp(QObject):
             bits = [f"«{outcome.label}» {'guardado' if outcome.kind == 'video' else 'guardada'}: {outcome.filename}"]
             if outcome.clip:
                 bits.append("copiada al portapapeles")
-            if outcome.warning:
-                bits.append(outcome.warning)
+            bits += filter(None, (outcome.warning, outcome.hint))
             self.window.set_status(" · ".join(bits), "ok")
             if self.settings.show_toast:
                 self.toasts.show_capture(
@@ -623,6 +625,28 @@ class EasyCaptureApp(QObject):
     def _forget_editor(self, path: str) -> None:
         self._editors.pop(path, None)
         self.window.set_recent(config.load_history())
+
+    def read_text(self, path: str) -> None:
+        """Lee el texto de una captura guardada y lo enseña para copiarlo."""
+        from PIL import Image
+
+        from . import ocr
+
+        def work() -> str:
+            with Image.open(path) as image:
+                return ocr.read_text(image)
+
+        def done(text, error: str) -> None:
+            self.window.set_status("", "")
+            if error:
+                dialogs.show_error(self.window, "No se pudo leer el texto", error)
+            elif not text:
+                dialogs.show_info(self.window, "Sin texto", "No se ha encontrado texto en esta captura.")
+            else:
+                TextDialog(text, self.window).exec()
+
+        self.window.set_status("Leyendo el texto de la captura…", "ok")
+        ReadTask(work, done, self)
 
     @staticmethod
     def log(*parts) -> None:
