@@ -127,7 +127,7 @@ class StepTests(unittest.TestCase):
         self.place((100, 100), (300, 100))
         self.ed._save()
         self.place((500, 100))
-        self.assertEqual(self.numbers(), [3])
+        self.assertEqual(self.numbers(), [1, 2, 3])  # siguen editables
 
 
 if __name__ == "__main__":

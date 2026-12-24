@@ -236,6 +236,24 @@ def _draw(name: str, p: QPainter) -> None:
             p.drawPath(_poly([(x, y + 4 * dy), (x, y), (x + 4 * dx, y)]))
         p.drawPath(_poly([(8, 9), (8, 8), (16, 8), (16, 9)]))
         p.drawPath(_poly([(12, 8), (12, 16.5)]))
+    elif name == "qr":
+        for x, y in ((3.5, 3.5), (14, 3.5), (3.5, 14)):
+            p.drawPath(_rr(x, y, 6.5, 6.5, 1))
+        for x, y in ((14.5, 14.5), (20, 14.5), (17.2, 17.2), (14.5, 20), (20, 20)):
+            p.drawPath(_poly([(x, y), (x + 0.3, y)]))
+    elif name == "dropper":
+        p.drawPath(_poly([(12.5, 7.5), (4.5, 15.5), (3.5, 20.5), (8.5, 19.5), (16.5, 11.5)]))
+        p.drawPath(_poly([(10.8, 5.8), (18.2, 13.2)]))
+        p.drawPath(_poly([(14, 9), (17.5, 4.5), (19.5, 4.5), (19.5, 6.5), (15, 10)]))
+    elif name == "frame":
+        p.drawPath(_rr(3, 3, 18, 18, 3))
+        p.drawPath(_rr(7.5, 7.5, 9, 9, 2))
+    elif name == "pin":
+        p.drawPath(_poly([(9, 3.5), (15, 3.5), (14.5, 10), (17.5, 14), (6.5, 14), (9.5, 10)], close=True))
+        p.drawPath(_poly([(12, 14), (12, 21)]))
+    elif name == "join":
+        p.drawPath(_rr(4, 3, 16, 7.5, 1.5))
+        p.drawPath(_rr(4, 13.5, 16, 7.5, 1.5))
     elif name == "shield":
         q = QPainterPath()
         q.moveTo(12, 3)

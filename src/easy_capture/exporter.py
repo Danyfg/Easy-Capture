@@ -11,6 +11,8 @@ from PIL import Image
 from PySide6.QtCore import QMarginsF, QRectF
 from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter, QPdfWriter
 
+from .framing import flatten
+
 IMAGE_FORMATS = {".pdf": "Documento PDF", ".jpg": "Imagen JPG", ".webp": "Imagen WebP", ".png": "Imagen PNG"}
 VIDEO_FORMATS = {".mp4": "Vídeo MP4", ".gif": "GIF animado"}
 
@@ -58,6 +60,7 @@ def orientation_for(image: QImage) -> QPageLayout.Orientation:
 
 def paint_pages(device, image: QImage, first: int = 1, last: int = 0) -> int:
     """Dibuja la captura en un PDF o impresora, en las páginas que haga falta. Devuelve cuántas."""
+    image = flatten(image)  # en papel, lo transparente es blanco
     dpi = device.resolution()
     area = device.pageLayout().paintRectPixels(dpi)
     # Ajustada al ancho, sin ampliar las capturas pequeñas por encima de su tamaño natural
@@ -97,6 +100,9 @@ def _write_pdf(image: QImage, target: str) -> None:
 
 # --- imágenes -----------------------------------------------------------------
 def _to_pil(image: QImage) -> Image.Image:
+    if image.hasAlphaChannel():
+        q = image.convertToFormat(QImage.Format.Format_RGBA8888)
+        return Image.frombuffer("RGBA", (q.width(), q.height()), bytes(q.constBits()), "raw", "RGBA", q.bytesPerLine(), 1)
     q = image.convertToFormat(QImage.Format.Format_RGB888)
     return Image.frombuffer("RGB", (q.width(), q.height()), bytes(q.constBits()), "raw", "RGB", q.bytesPerLine(), 1)
 
@@ -109,7 +115,7 @@ def _write_image(image: QImage, target: str, ext: str) -> None:
     if limit and max(image.width(), image.height()) > limit:
         other = "JPG, PDF o PNG" if ext == ".webp" and max(image.width(), image.height()) <= 65535 else "PDF o PNG"
         raise ExportError(f"La captura es demasiado larga para {ext[1:].upper()} (máximo {limit} px). Usa {other}.")
-    pil = _to_pil(image)
+    pil = _to_pil(flatten(image) if ext == ".jpg" else image)
     if ext == ".jpg":
         # Sin submuestreo de color: el texto de las capturas queda nítido
         pil.save(target, "JPEG", quality=92, subsampling=0, optimize=True)

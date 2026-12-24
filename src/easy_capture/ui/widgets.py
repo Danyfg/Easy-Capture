@@ -308,6 +308,9 @@ class RecentCard(ClickableFrame):
     export_requested = Signal(str, str)
     print_requested = Signal(str)
     text_requested = Signal(str)
+    qr_requested = Signal(str)
+    pin_requested = Signal(str)
+    join_requested = Signal(str)
     delete_requested = Signal(str)
 
     THUMB_W, THUMB_H = 168, 98
@@ -344,7 +347,7 @@ class RecentCard(ClickableFrame):
 
         label = str(entry.get("label") or "Captura")
         title = str(entry.get("title") or "").strip()
-        if title and entry.get("kind") == "browser_page":
+        if title and entry.get("kind") in ("browser_page", "document"):
             label = title
         name = make_label("", "recentName", self)
         name.setText(name.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, self.THUMB_W))
@@ -369,7 +372,10 @@ class RecentCard(ClickableFrame):
         menu.addAction(icons.icon("zoom", "#DCE3F5", 16), "Reproducir" if self.is_video else "Abrir y editar", lambda: self.open_requested.emit(self.path))
         menu.addAction(icons.icon("copy", "#DCE3F5", 16), "Copiar vídeo" if self.is_video else "Copiar imagen", lambda: self.copy_requested.emit(self.path))
         if not self.is_video:
+            menu.addAction(icons.icon("pin", "#DCE3F5", 16), "Fijar en pantalla", lambda: self.pin_requested.emit(self.path))
+            menu.addAction(icons.icon("join", "#DCE3F5", 16), "Unir con otras…", lambda: self.join_requested.emit(self.path))
             menu.addAction(icons.icon("ocr", "#DCE3F5", 16), "Copiar texto…", lambda: self.text_requested.emit(self.path))
+            menu.addAction(icons.icon("qr", "#DCE3F5", 16), "Leer código QR…", lambda: self.qr_requested.emit(self.path))
         menu.addAction(icons.icon("folder", "#DCE3F5", 16), "Abrir carpeta", lambda: self.folder_requested.emit(self.path))
         menu.addSeparator()
         sub = menu.addMenu(icons.icon("export", "#DCE3F5", 16), "Exportar como")

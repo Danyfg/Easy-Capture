@@ -68,6 +68,7 @@ hiddenimports = [
     "pythoncom",
     "av",
     "pyaudiowpatch",
+    "zxingcpp",
 ]
 
 # El lector de texto de Windows (los módulos nativos se cargan por nombre)

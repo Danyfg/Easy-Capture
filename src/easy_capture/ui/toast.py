@@ -48,7 +48,7 @@ class Toast(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setWindowTitle("Easy Capture")
         self.setStyleSheet(_TOAST_QSS)
-        self.setFixedWidth(470)
+        self.setFixedWidth(510)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 18, 18, 18)
@@ -137,7 +137,7 @@ class Toast(QWidget):
         else:
             self.thumb.hide()
             thumb_w = 0
-        col_w = 406 - (thumb_w + 12 if thumb_w else 0)
+        col_w = 446 - (thumb_w + 12 if thumb_w else 0)
 
         # Texto: ancho fijo y altura calculada (evita las idas y vueltas de heightForWidth)
         self.col.setFixedWidth(col_w)
@@ -268,6 +268,7 @@ class ToastManager(QObject):
         on_open: Callable[[], None],
         on_folder: Callable[[], None],
         on_copy: Callable[[], None],
+        on_pin: Callable[[], None],
     ) -> None:
         if not outcome.ok:
             self.show_error(outcome)
@@ -283,11 +284,11 @@ class ToastManager(QObject):
         video = outcome.kind == "video"
         if video:
             body = f"{format_duration(outcome.duration)}  ·  {body}"
-        if outcome.kind == "browser_page":
+        if outcome.method in ("cdp", "scroll"):
             how = "Modo captura (CDP)" if outcome.method == "cdp" else "Desplazamiento automático"
             body += f"  ·  {how}"
         self.toast.set_content(
-            "Vídeo guardado" if video else f"{outcome.label} capturada",
+            "Vídeo guardado" if video else outcome.label if outcome.kind == "joined" else f"{outcome.label} capturada",
             body,
             thumb_path=outcome.thumb or outcome.path,
             extra=extra,
@@ -295,6 +296,7 @@ class ToastManager(QObject):
             actions=[
                 ("Copiar", "copy", on_copy),
                 ("Reproducir", "play", on_open) if video else ("Abrir", "zoom", on_open),
+                *([] if video else [("Fijar", "pin", on_pin)]),
                 ("Carpeta", "folder", on_folder),
             ],
         )
@@ -309,9 +311,20 @@ class ToastManager(QObject):
         )
         self._popup(5200)
 
+    def show_color(self, hex_text: str, rgb_text: str, on_copy: Callable[[str], None]) -> None:
+        self.toast.set_content(
+            f"{hex_text} copiado", rgb_text, icon_name="dropper",
+            actions=[("Copiar HEX", "copy", lambda: on_copy(hex_text)), ("Copiar RGB", "copy", lambda: on_copy(rgb_text))],
+        )
+        # En lugar del icono, una muestra del color
+        self.toast.thumb.clear()
+        self.toast.thumb.setStyleSheet(
+            f"background-color: {hex_text}; border: 1px solid rgba(255,255,255,90); border-radius: 12px;")
+        self._popup(5200)
+
     def show_error(self, outcome) -> None:
         self.toast.set_content(
-            "No se pudo grabar" if outcome.kind == "video" else "No se pudo capturar",
+            {"video": "No se pudo grabar", "joined": "No se pudieron unir"}.get(outcome.kind, "No se pudo capturar"),
             outcome.error or "Ha ocurrido un error inesperado.",
             icon_name="warning",
             icon_color=COLORS["warning"],

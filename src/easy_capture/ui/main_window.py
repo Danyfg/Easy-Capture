@@ -166,7 +166,7 @@ class MainWindow(QMainWindow):
             ("fullscreen", "Pantalla completa", "Todo el escritorio o el monitor actual", "screen", "#6FA8FF"),
             ("region", "Región", "Un rectángulo o una forma libre", "region", "#3DDC97"),
             ("window", "Ventana activa", "La ventana que tengas en primer plano", "window", "#FFB454"),
-            ("scroll", "Pantalla con scroll", "Captura la web entera de arriba abajo", "page", "#B59BFF"),
+            ("scroll", "Pantalla con scroll", "Captura la web o el documento entero", "page", "#B59BFF"),
             ("video", "Grabar vídeo", "Pantalla o región, con o sin audio", "video", "#FF7A88"),
         ]
         for kind, title, desc, icon_name, accent in specs:
@@ -208,6 +208,9 @@ class MainWindow(QMainWindow):
         row.addWidget(self.toggle_sound)
 
         row.addStretch(1)
+        self.btn_color = make_button("Cuentagotas", "ghostBtn", "dropper", "#B7C1D9", 16, bar)
+        self.btn_color.clicked.connect(lambda: self.app.request_capture("color"))
+        row.addWidget(self.btn_color)
         self.btn_folder = make_button("Abrir carpeta", "ghostBtn", "folder", "#B7C1D9", 16, bar)
         self.btn_folder.clicked.connect(self.app.open_folder)
         row.addWidget(self.btn_folder)
@@ -221,6 +224,10 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         self.recent_count = make_label("", "dim", self)
         row.addWidget(self.recent_count)
+        self.btn_join = make_button("Unir capturas…", "linkBtn", "join", "#8FA6FF", 14, self)
+        self.btn_join.setToolTip("Juntar varias capturas en una sola imagen")
+        self.btn_join.clicked.connect(lambda: self.app.join_captures())
+        row.addWidget(self.btn_join)
         return row
 
     # --- opciones ---------------------------------------------------------------
@@ -238,8 +245,8 @@ class MainWindow(QMainWindow):
     def _update_scroll_delay(self, seconds: int) -> None:
         delay = max(3, seconds)
         card = self.cards["scroll"]
-        card.desc_lbl.setText(f"Deja la web delante en {delay} s; baja sola.")
-        card.setToolTip(f"Pulsa y deja el navegador delante en {delay} segundos. Después, no muevas el ratón.")
+        card.desc_lbl.setText(f"Webs, PDF, Word… Déjalo delante en {delay} s.")
+        card.setToolTip(f"Pulsa y deja delante la web o el documento en {delay} segundos. Baja solo: no muevas el ratón.")
 
     def _update_toggle_icons(self) -> None:
         self.toggle_copy.setIcon(icons.icon("check", "#C9D5FF" if self.toggle_copy.isChecked() else "#5E6A86", 14, 2.0))
@@ -261,11 +268,15 @@ class MainWindow(QMainWindow):
             action = "browser_page" if kind == "scroll" else kind
             card.set_hotkey(settings.hotkeys.get(action, ""), settings.hotkeys_enabled, action in failures)
         self._update_scroll_delay(settings.delay_seconds)
+        combo = settings.hotkeys.get("color", "")
+        shown = f" ({combo})" if combo and settings.hotkeys_enabled and "color" not in failures else ""
+        self.btn_color.setToolTip(f"Copiar el color de cualquier punto de la pantalla{shown}")
         self.btn_folder.setToolTip(f"Abrir {settings.output_dir}")
 
     def set_capturing(self, busy: bool) -> None:
         for card in self.cards.values():
             card.setEnabledState(not busy)
+        self.btn_color.setEnabled(not busy)
         if busy:
             self.status_label.setProperty("state", "busy")
             self.set_status("Capturando…", "ok")
@@ -303,6 +314,9 @@ class MainWindow(QMainWindow):
             card.export_requested.connect(self.app.exports.export_file)
             card.print_requested.connect(self.app.exports.print_file)
             card.text_requested.connect(self.app.read_text)
+            card.qr_requested.connect(self.app.read_qr)
+            card.pin_requested.connect(self.app.pin_file)
+            card.join_requested.connect(self.app.join_captures)
             card.delete_requested.connect(lambda p: self.app.delete_capture(p, confirm=True))
             lay.addWidget(card)
             shown += 1

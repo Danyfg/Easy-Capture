@@ -594,6 +594,10 @@ def clean_window_title(window_title: str, btype: BrowserType) -> str:
     return t
 
 
+def _is_pdf(url: str, title: str) -> bool:
+    return bool(re.search(r"(?i)\.pdf(?:$|[?#])", url or "") or re.search(r"(?i)\.pdf\b", title or ""))
+
+
 def capture_browser_page(
     hwnd: int,
     pid: int,
@@ -633,7 +637,8 @@ def capture_browser_page(
     from .scroll_stitch import ScrollStitchError, capture_full_page_scroll
 
     try:
-        result = capture_full_page_scroll(hwnd, pid, log=log)
+        # El lector de PDF del navegador tiene su propia barra y miniaturas alrededor del documento
+        result = capture_full_page_scroll(hwnd, pid, log=log, any_app=_is_pdf(url, bw.title))
     except ScrollStitchError as exc:
         raise BrowserError(str(exc), exc.code) from exc
     result.title = clean_window_title(bw.title, bw.btype)

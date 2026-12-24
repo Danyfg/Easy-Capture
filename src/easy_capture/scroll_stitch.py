@@ -1,4 +1,4 @@
-"""Captura de página completa desplazando la página y uniendo capturas de pantalla.
+"""Captura de una página o documento completo desplazándolo y uniendo capturas de pantalla.
 
 Método alternativo al modo captura (CDP) y a las DevTools: no abre ninguna
 herramienta del navegador. Sube al principio de la página, toma capturas de la
@@ -10,6 +10,8 @@ Detalles:
 - Las cabeceras fijas (sticky) se detectan y se incluyen una sola vez; las
   barras fijas de abajo (avisos de cookies, botones de chat...) se descartan.
 - La barra de desplazamiento (franja derecha) no se incluye en la captura.
+- En los navegadores se conoce la zona de la página. En las demás aplicaciones
+  (`any_app`) se averigua con un giro de rueda de prueba (ver scroll_area).
 - Todo el teclado/ratón enviado está protegido por un guard de foco: si el
   navegador deja de estar en primer plano, se aborta y se devuelve el cursor y
   el desplazamiento a su sitio en la medida de lo posible.
@@ -23,7 +25,7 @@ from __future__ import annotations
 import ctypes
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from . import input_sim, screen_capture, winapi
 from .cdp import MAX_DIMENSION, CaptureResult
@@ -36,6 +38,11 @@ POLL_INTERVAL = 0.07        # s entre sondeos
 STEP_RATIO = 0.70           # fracción de la altura visible que se avanza por paso
 FIRST_NOTCHES = 4           # muescas del primer desplazamiento (luego se ajusta)
 DEFAULT_NOTCH_PX = 100.0    # píxeles CSS por muesca de rueda en Chrome/Edge
+PROBE_NOTCHES = (3, 1)      # muescas de prueba para averiguar qué se desplaza
+CLIMBS, CLIMB_NOTCHES = 5, 6  # si no hay nada escrito a la vista, cuántas veces y cuánto se sube
+MAX_BLANK_STEPS = 6         # pasos seguidos sin nada escrito antes de dar por terminado el documento
+DOCUMENT_HEIGHT = 30000     # alto máximo de un documento (Qt no admite más de 32767)
+DOCUMENT_PIXELS = 60_000_000
 
 
 
@@ -148,6 +155,12 @@ def _match_rows(prev: Image.Image, cur: Image.Image, top: int, bottom: int) -> i
     return d
 
 
+def _is_blank(img: Image.Image) -> bool:
+    """¿Todas las filas son iguales? (hueco de una página, con o sin sus bordes laterales)"""
+    sigs, _ = _row_sigs(img)
+    return all(sig == sigs[0] for sig in sigs)
+
+
 def _estimate_shift(prev: Image.Image, cur: Image.Image, top: int, bottom: int) -> int | None:
     distance = _match_rows(prev, cur, top, bottom)
     if distance is not None:
@@ -160,6 +173,35 @@ def _estimate_shift(prev: Image.Image, cur: Image.Image, top: int, bottom: int) 
         if shift:
             votes[shift] = votes.get(shift, 0) + 1
     return max(votes, key=votes.get, default=None)
+
+
+def _measure_shift(prev: Image.Image, cur: Image.Image, bottom: int, expected: int) -> int | None:
+    """Como `_estimate_shift`, pero para una zona donde se mueve todo: exige que encaje entera.
+
+    `expected`: lo que debería haberse movido según la rueda. Basta con que encaje si hay
+    algo reconocible, como el borde de una página."""
+    if prev.size != cur.size:
+        return None
+    sa, ia = _content_rows(prev, 0, bottom)
+    sb, ib = _content_rows(cur, 0, bottom)
+    n = len(sa)
+    votes = _vote(_index_rows(sa, ia), sb, ib, 1, n - 2)
+    likely = sorted(votes, key=votes.get, reverse=True)[:5]
+    near = [d for d in (expected, expected - 1, expected + 1) if 0 < d < n - 8]
+    for d in likely + near:
+        same = [row for row, old in zip(sb, sa[d:]) if row == old]
+        if len(same) >= 0.95 * (n - d) and len(set(same)) >= (2 if d in near else 8):
+            return d
+    return None
+
+
+def _unsure_rows(prev: Image.Image, cur: Image.Image, d: int, bottom: int) -> int:
+    """De las `bottom` filas finales, cuántas siguen sin verse desplazarse con el resto."""
+    old, new = (_content_rows(img, img.height - bottom - d, 0)[0] for img in (prev, cur))
+    for y in range(len(old) - 1, d - 1, -1):
+        if old[y] != new[y] and old[y] == new[y - d]:
+            return len(old) - 1 - y
+    return bottom
 
 
 def _detect_fixed_bands(a: Image.Image, b: Image.Image, d: int) -> tuple[int, int]:
@@ -257,6 +299,15 @@ def _find_viewport(hwnd: int) -> tuple[int, int, int, int] | None:
     return (l, t, r, b)
 
 
+def _on_screen(rect: tuple[int, int, int, int] | None) -> tuple[int, int, int, int] | None:
+    """Parte de la ventana que se ve en las pantallas."""
+    if not rect:
+        return None
+    vx, vy, vw, vh = winapi.virtual_screen_rect()
+    l, t, r, b = max(rect[0], vx), max(rect[1], vy), min(rect[2], vx + vw), min(rect[3], vy + vh)
+    return (l, t, r, b) if r - l >= 160 and b - t >= 140 else None
+
+
 def _window_scale(hwnd: int) -> float:
     try:
         dpi = int(ctypes.windll.user32.GetDpiForWindow(hwnd))
@@ -273,12 +324,23 @@ def capture_full_page_scroll(
     pid: int,
     log=None,
     max_height: int = MAX_DIMENSION,
+    *, any_app: bool = False,
 ) -> CaptureResult:
-    """Captura la página completa de la ventana del navegador desplazándola y uniendo capturas."""
-    log = log or (lambda *_: None)
+    """Captura todo el contenido de la ventana desplazándolo y uniendo capturas.
 
+    `any_app`: no es una página web; hay que averiguar qué parte de la ventana se desplaza."""
+    from . import scroll_area
+
+    log = log or (lambda *_: None)
     window_rect = winapi.get_window_rect(hwnd)
-    viewport = _find_viewport(hwnd)
+    if any_app:
+        viewport = _on_screen(window_rect)
+        name, where = "la ventana", "la ventana maximizada"
+    else:
+        viewport = _find_viewport(hwnd)
+        name, where = "el navegador", "el navegador maximizado"
+    if not viewport and any_app:
+        raise ScrollStitchError("La ventana tiene que verse en la pantalla.", "no_viewport")
     if not viewport:
         raise ScrollStitchError("No se detectó el área de la web. Maximiza el navegador y deja la pestaña delante.", "no_viewport")
     l, t, r, b = viewport
@@ -286,11 +348,16 @@ def capture_full_page_scroll(
     center = ((l + r) // 2, (t + b) // 2)
     original_cursor = winapi.get_cursor_pos()
     title = winapi.get_window_title(hwnd)
+    strip = 0 if any_app else round(SCROLLBAR_CSS * scale)
+    area = None
+    # Muchas aplicaciones muestran la barra un momento, encima del contenido
+    floating = round(SCROLLBAR_CSS * scale)
 
     def focused() -> bool:
         return (winapi.get_foreground_window() == hwnd
                 and winapi.get_window_pid(hwnd) == pid
-                and winapi.get_window_title(hwnd) == title)
+                # El título de otras aplicaciones puede cambiar solo («Guardado», mensajes sin leer...)
+                and (any_app or winapi.get_window_title(hwnd) == title))
 
     def modifiers() -> bool:
         return any(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000
@@ -304,15 +371,28 @@ def capture_full_page_scroll(
     def grab() -> Image.Image:
         if not guard():
             raise input_sim.InputAborted()
-        img = screen_capture.capture_region(l, t, r - round(SCROLLBAR_CSS * scale), b)
+        img = screen_capture.capture_region(l, t, r - strip, b)
         if not guard():
             raise input_sim.InputAborted()
         return img
+
+    def body(img: Image.Image) -> Image.Image:
+        """Sin la franja donde puede asomar una barra de desplazamiento flotante."""
+        return img.crop((0, 0, img.width - floating, img.height))
+
+    def blank(img: Image.Image) -> bool:
+        return _is_blank(img.crop((0, 0, img.width - floating, img.height - bottom)))
 
     def stationary(a: Image.Image, b: Image.Image) -> bool:
         # Un cursor de texto o un vídeo pequeño pueden seguir cambiando.
         if a == b:
             return True
+        if any_app:
+            if area:
+                a, b = (body(im).crop((0, 0, im.width - floating, im.height - floating)) for im in (a, b))
+            # En una página casi vacía, una sola línea que se va ya es movimiento: solo se perdona el cursor
+            box = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox()
+            return box is None or box[2] - box[0] <= 4
         rows_a, useful = _row_sigs(a)
         rows_b, _ = _row_sigs(b)
         indices = [i for i in range(top, a.height - bottom) if useful[i]]
@@ -332,12 +412,54 @@ def capture_full_page_scroll(
                 return current
             previous = current
 
+    def drop(rows: int) -> None:
+        """Quita las últimas filas de lo ya unido."""
+        while rows and parts:
+            last = parts.pop()
+            if last.height > rows:
+                parts.append(last.crop((0, 0, last.width, last.height - rows)))
+            rows -= min(rows, last.height)
+
+    def find_area() -> int:
+        """Localiza la zona que se desplaza y ajusta `l, t, r, b`. Devuelve lo que se ha movido."""
+        nonlocal area, center, pixels_per_tick, l, t, r, b
+        points = [((l + r) // 2, t + (b - t) * 11 // 20)]
+        if l < original_cursor[0] < r and t < original_cursor[1] < b:
+            points.append(original_cursor)  # quizá se dejó el ratón sobre el panel que interesa
+        for point in points:
+            center = point
+            input_sim.set_cursor_pos(*center)
+            time.sleep(0.15)
+            changed = False
+            climbed = 0
+            # Hacia abajo y, por si ya está al final, hacia arriba
+            for trial, notches, direction in [
+                    (n, m, way) for n in range(1 + CLIMBS) for m in PROBE_NOTCHES for way in (-1, 1)]:
+                if not changed and (trial or notches != PROBE_NOTCHES[0]):
+                    break  # no se mueve nada: no hace falta seguir probando
+                if trial and notches == PROBE_NOTCHES[0] and direction < 0:
+                    # Se mueve, pero lo que se ve está casi en blanco (el final de una hoja): más arriba habrá texto
+                    changed = False
+                    move(grab(), CLIMB_NOTCHES)
+                    climbed += CLIMB_NOTCHES
+                before = grab()
+                after = move(before, direction * notches)
+                changed = changed or before != after
+                pair = (before, after) if direction < 0 else (after, before)
+                area = scroll_area.find_scroll_area(*pair)
+                if area:
+                    pixels_per_tick = area.distance / notches
+                    l, t, r, b = l + area.left, t + area.top, l + area.right, t + area.limit
+                    log(f"scroll: zona {(l, t, r, b)}, avance {area.distance}")
+                    return -direction * area.distance - round(climbed * pixels_per_tick)
+        raise ScrollStitchError("No se ha encontrado nada que desplazar en la ventana.", "no_scroll")
+
     # Esperar a que se suelte Ctrl+Alt+F para no modificar el zoom.
     deadline = time.monotonic() + 2
     while modifiers() and time.monotonic() < deadline and focused():
         time.sleep(0.04)
     if not focused() or modifiers():
-        raise ScrollStitchError("Suelta el atajo y deja el navegador en primer plano.", "not_foreground")
+        raise ScrollStitchError(f"Suelta el atajo y deja {name} en primer plano.", "not_foreground")
 
     pixels_per_tick = DEFAULT_NOTCH_PX * scale
     initial_step = max(1, min(FIRST_NOTCHES, int((b - t) * 0.5 / pixels_per_tick)))
@@ -351,44 +473,100 @@ def capture_full_page_scroll(
     try:
         input_sim.set_cursor_pos(*center)
         time.sleep(0.10)
+        if any_app:
+            offset = find_area()
+            bottom = max(floating, area.limit - area.bottom)
+            initial_step = max(1, min(12, int(STEP_RATIO * (area.bottom - area.top) / pixels_per_tick)))
+            calibrated = True
+            max_height = min(DOCUMENT_HEIGHT, DOCUMENT_PIXELS // (r - l))
         view = grab()
         width, height = view.size
+        blank_rows = view.crop((0, height - bottom, width, height)) if bottom else None
+        blanks = stops = 0
         # Usar solo la rueda evita enviar Ctrl+Inicio a un formulario con foco.
         for step in range(MAX_STEPS):
             above = move(view, initial_step)
             if stationary(above, view):
-                started_at_top = step == 0
+                if any_app and blanks < MAX_BLANK_STEPS and blank(view):
+                    blanks += 1
+                    offset -= round(initial_step * pixels_per_tick)
+                    continue
+                if any_app and stops == 0:
+                    stops += 1  # puede que solo haya tardado en responder: se comprueba otra vez
+                    continue
+                offset += blanks * round(initial_step * pixels_per_tick)
+                started_at_top = step == stops
                 break
-            distance = _estimate_shift(above, view, 0, 0)
+            blanks = stops = 0
+            expected = round(initial_step * pixels_per_tick)
+            distance = _measure_shift(body(above), body(view), bottom, expected) if any_app else _estimate_shift(above, view, 0, 0)
             if distance is None:
-                if step == 0:
-                    raise ScrollStitchError("No se pudo identificar el inicio. Inténtalo con la página quieta y el navegador maximizado.")
+                if step == 0 and not any_app:
+                    raise ScrollStitchError(f"No se pudo identificar el inicio. Inténtalo con la página quieta y {where}.")
                 distance = round(initial_step * pixels_per_tick)
-            elif step == 0 and distance >= initial_step * pixels_per_tick * 0.5:
+            elif step == 0 and not any_app and distance >= initial_step * pixels_per_tick * 0.5:
                 pixels_per_tick = distance / initial_step
             offset -= distance
             view = above
         else:
-            raise ScrollStitchError("No se encontró el inicio de la página. Inténtalo con la página quieta y el navegador maximizado.")
+            raise ScrollStitchError(f"No se encontró el inicio. Acércate al principio e inténtalo con la página quieta y {where}.")
 
-        total = height
+        total = height - bottom
         estimated_last = False
+        blanks = stops = 0
         count = initial_step
-        for step in range(MAX_STEPS):
+        for step in range(MAX_STEPS * (2 if any_app else 1)):  # puede repetir algún paso
             if total > max_height:
                 truncated = True
                 break
             below = move(view, -count)
             if stationary(below, view):
+                # Una página casi vacía puede ocupar toda la vista: se sigue un poco por si hay más
+                if any_app and blanks < MAX_BLANK_STEPS and blank(view):
+                    blanks += 1
+                    continue
+                if any_app and stops == 0:
+                    stops += 1
+                    continue
                 break
-            distance = _estimate_shift(view, below, top, bottom)
+            stops = 0
+            if blanks:
+                gap = blanks * round(count * pixels_per_tick)
+                if not parts:
+                    parts.append(view.crop((0, 0, width, height - bottom)))
+                parts.append(view.crop((0, 0, width, 1)).resize((width, gap)))
+                total += gap
+                offset += gap
+                blanks = 0
+            if any_app:
+                expected = round(count * pixels_per_tick)
+                distance = _measure_shift(body(view), body(below), bottom, expected)
+                # Con una sola muesca, si no hay nada que comparar es que lo que queda está vacío
+                if distance is None and (blank(view) or count == 1):
+                    distance = min(expected, height - bottom - 1)
+            else:
+                distance = _estimate_shift(view, below, top, bottom)
             estimated = distance is None
+            if estimated and any_app:
+                # Lo que tienen en común está casi vacío: se vuelve atrás y se repite con un paso menor
+                for _ in range(3):  # la aplicación puede no atender un giro
+                    back = move(below, count)
+                    if not stationary(back, below):
+                        break
+                excess = 0 if stationary(back, view) else _measure_shift(body(back), body(view), bottom, 0)
+                if excess is not None:
+                    drop(excess)
+                    total -= excess
+                    offset -= excess
+                    view, count = back, max(1, count // 3)
+                    continue
+                raise ScrollStitchError(f"No se pudieron alinear las imágenes. Inténtalo con la página quieta y {where}.")
             if distance is None:
                 if not calibrated:
-                    raise ScrollStitchError("No se pudieron alinear las imágenes. Inténtalo con la página quieta y el navegador maximizado.")
+                    raise ScrollStitchError(f"No se pudieron alinear las imágenes. Inténtalo con la página quieta y {where}.")
                 distance = round(count * pixels_per_tick)
                 if step >= 2 and estimated_last:
-                    raise ScrollStitchError("No se pudieron alinear las imágenes. Inténtalo con la página quieta y el navegador maximizado.")
+                    raise ScrollStitchError(f"No se pudieron alinear las imágenes. Inténtalo con la página quieta y {where}.")
                 log(f"scroll: desplazamiento estimado de {distance} px")
             elif not calibrated:
                 top, bottom = _detect_fixed_bands(view, below, distance)
@@ -399,12 +577,14 @@ def capture_full_page_scroll(
             offset += distance
             usable = height - top - bottom
             if distance >= usable:
-                raise ScrollStitchError("El desplazamiento es demasiado grande. Inténtalo con la página quieta y el navegador maximizado.")
+                raise ScrollStitchError(f"El desplazamiento es demasiado grande. Inténtalo con la página quieta y {where}.")
             if not parts:
                 parts.append(view.crop((0, 0, width, height - bottom)))
             end = height - bottom
-            parts.append(below.crop((0, end - distance, width, end)))
-            total += distance
+            if bottom and any_app and not estimated and distance < height - bottom:
+                bottom = max(floating, _unsure_rows(body(view), body(below), distance, bottom))
+            parts.append(below.crop((0, end - distance, width, height - bottom)))
+            total += parts[-1].height
             view = below
             log(f"scroll: paso {step + 1}, avance {distance}, alto {total}")
             count = max(1, min(12, int(STEP_RATIO * usable / max(1, pixels_per_tick))))
@@ -412,6 +592,18 @@ def capture_full_page_scroll(
             truncated = True
         if not parts:
             parts.append(view)
+            total = height
+        elif blank_rows and bottom and not truncated:
+            # El final del documento puede ocupar también la franja de abajo
+            for _ in range(10):  # a que se esconda la barra flotante
+                time.sleep(0.15)
+                view = grab()
+            tail = view.crop((0, height - bottom, width, height))
+            blank_rows = blank_rows.crop((0, blank_rows.height - bottom, width, blank_rows.height))
+            written = ImageChops.difference(tail.convert("RGB"), blank_rows.convert("RGB")).getbbox()
+            if written:
+                parts.append(tail.crop((0, 0, width, written[3])))
+                total += written[3]
     except input_sim.InputAborted as exc:
         raise ScrollStitchError("Captura cancelada al cambiar de ventana, pestaña o posición del ratón.",
                                 "focus_lost") from exc
@@ -432,6 +624,11 @@ def capture_full_page_scroll(
             if winapi.get_cursor_pos() == center:
                 input_sim.set_cursor_pos(*original_cursor)
 
+    if any_app and area and width > 8 * floating:
+        # Al borde derecho solo hay margen: se quita, por si salió la barra flotante
+        edge = view.crop((width - 2 * floating, 0, width - floating, height - bottom))
+        if all(sig == sig[:3] * floating for sig in _row_sigs(edge)[0]):
+            width -= floating
     output = Image.new("RGB", (width, min(total, max_height)))
     y = 0
     for part in parts:

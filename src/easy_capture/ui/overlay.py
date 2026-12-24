@@ -361,13 +361,17 @@ class RegionOverlay(QWidget):
         p.drawLine(QPointF(0, self._current.y()), QPointF(self._logical_w, self._current.y()))
 
     def _paint_hint(self, p: QPainter) -> None:
+        text = "Arrastra para seleccionar la región   ·   Clic para capturar esta pantalla   ·   Esc para cancelar"
+        if self.freeform:
+            text = "Dibuja el contorno de lo que quieras capturar y suelta   ·   Esc para cancelar"
+        self._paint_pill(p, text)
+
+    def _paint_pill(self, p: QPainter, text: str) -> None:
+        """Instrucciones, arriba en el centro."""
         font = QFont(preferred_font())
         font.setPointSizeF(10.0)
         font.setWeight(QFont.Weight.DemiBold)
         p.setFont(font)
-        text = "Arrastra para seleccionar la región   ·   Clic para capturar esta pantalla   ·   Esc para cancelar"
-        if self.freeform:
-            text = "Dibuja el contorno de lo que quieras capturar y suelta   ·   Esc para cancelar"
         fm = p.fontMetrics()
         tw = fm.horizontalAdvance(text) + 36
         th = fm.height() + 18
@@ -397,10 +401,12 @@ class RegionSelector(QObject):
     def active(self) -> bool:
         return bool(self._overlays)
 
-    def start(self, callback: Callable[[tuple | None], None], *, freeform: bool = False, shapes: bool = True) -> bool:
+    def start(self, callback: Callable[[tuple | None], None], *, freeform: bool = False, shapes: bool = True,
+              overlay: type[RegionOverlay] = RegionOverlay) -> bool:
         """Llama a `callback` con (captura, rectángulo, contorno o None), o con None si se cancela.
 
-        `shapes`: permite cambiar entre rectángulo y forma libre."""
+        `shapes`: permite cambiar entre rectángulo y forma libre.
+        `overlay`: ventana con la que se elige (el cuentagotas tiene la suya)."""
         try:
             shot = screen_capture.capture_desktop()
         except Exception:
@@ -410,7 +416,7 @@ class RegionSelector(QObject):
         self._callback = callback
         self._overlays = []
         for monitor in winapi.monitors():
-            ov = RegionOverlay(shot, monitor, freeform=freeform, shapes=shapes)
+            ov = overlay(shot, monitor, freeform=freeform, shapes=shapes)
             ov.shape_changed.connect(self._on_shape_changed)
             ov.selected.connect(self._on_selected)
             ov.cancelled.connect(self._on_cancelled)

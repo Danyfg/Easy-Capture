@@ -391,6 +391,10 @@ def set_clipboard_image(img) -> bool:
     import win32clipboard
 
     rgb = img.convert("RGB")
+    if img.mode == "RGBA":
+        # Los programas que no entienden la transparencia ven un fondo blanco
+        rgb.paste((255, 255, 255), (0, 0, *img.size))
+        rgb.paste(img, (0, 0), img)
     buf = io.BytesIO()
     rgb.save(buf, "BMP")
     dib = buf.getvalue()[14:]  # sin la cabecera BITMAPFILEHEADER

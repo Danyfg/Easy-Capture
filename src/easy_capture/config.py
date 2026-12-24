@@ -22,6 +22,7 @@ DEFAULT_HOTKEYS = {
     "window": "Ctrl+Alt+W",
     "browser_page": "Ctrl+Alt+F",
     "video": "Ctrl+Alt+V",
+    "color": "Ctrl+Alt+C",
 }
 
 HOTKEY_LABELS = {
@@ -31,6 +32,7 @@ HOTKEY_LABELS = {
     "fullscreen": "Capturar pantalla completa",
     "window": "Capturar ventana activa",
     "video": "Grabar vídeo / detener",
+    "color": "Cuentagotas",
 }
 
 MAX_HISTORY = 40
@@ -170,6 +172,8 @@ KIND_LABELS = {
     "freeform": "Forma libre",
     "window": "Ventana",
     "browser_page": "Pantalla con scroll",
+    "document": "Pantalla con scroll",
+    "joined": "Capturas unidas",
     "video": "Vídeo",
 }
 
@@ -179,6 +183,8 @@ _KIND_PREFIX = {
     "freeform": "Captura_libre",
     "window": "Captura_ventana",
     "browser_page": "Pagina_web",
+    "document": "Documento",
+    "joined": "Union",
     "video": "Video",
 }
 

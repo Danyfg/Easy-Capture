@@ -16,10 +16,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtWidgets import QSizePolicy
 
-from .. import capture_service, config, ocr, sensitive, winapi
+from .. import capture_service, config, edits, framing, ocr, qr, sensitive, winapi
 from ..exporter import IMAGE_FORMATS
 from . import dialogs, icons
-from .reading import ReadTask, TextDialog
+from .frame_dialog import FrameDialog
+from .reading import QrDialog, ReadTask, TextDialog
 from .theme import COLORS, preferred_font
 from .widgets import make_button, make_label, set_prop
 
@@ -62,10 +63,13 @@ def load_qimage(path: str) -> QImage:
     img = reader.read()
     if img.isNull():
         raise OSError(f"No se pudo leer la imagen: {path}")
-    return img.convertToFormat(QImage.Format.Format_RGB888)
+    return framing.flatten(img)
 
 
 def qimage_to_pil(qimg: QImage) -> Image.Image:
+    if qimg.hasAlphaChannel():
+        q = qimg.convertToFormat(QImage.Format.Format_RGBA8888)
+        return Image.frombuffer("RGBA", (q.width(), q.height()), bytes(q.constBits()), "raw", "RGBA", q.bytesPerLine(), 1).copy()
     q = qimg.convertToFormat(QImage.Format.Format_RGB888)
     w, h = q.width(), q.height()
     buf = bytes(q.constBits())
@@ -287,7 +291,9 @@ def paint_annotation(p: QPainter, ann: dict, scale: float, line_w: float, image:
         r = ann_rect(ann).toAlignedRect().intersected(image.rect())
         if r.isEmpty():
             return
-        if kind == "redact":
+        if ann.get("fixed"):
+            p.drawImage(r, image, r)  # ya está incrustado: se repite para tapar lo que haya debajo
+        elif kind == "redact":
             p.fillRect(r, color)
         else:
             p.drawImage(r, pixelated(image, r, float(ann["size"])))
@@ -365,6 +371,21 @@ def render_flat(image: QImage, annotations: list[dict]) -> QImage:
         paint_annotation(p, ann, 1.0, lw, image)
     p.end()
     return out
+
+
+def fix_covers(image: QImage, annotations: list[dict]) -> tuple[QImage, list[dict]]:
+    """Incrusta en la imagen lo pixelado y lo tapado, para poder conservarla sin guardar
+    lo que se quiso ocultar. Esas anotaciones ya no se pueden mover ni quitar."""
+    if not any(a["type"] in COVER_TYPES and not a.get("fixed") for a in annotations):
+        return image, annotations
+    out = image.copy()
+    p = QPainter(out)
+    lw = line_width_for(image.size())
+    for ann in annotations:
+        if ann["type"] in COVER_TYPES and not ann.get("fixed"):
+            paint_annotation(p, ann, 1.0, lw, image)
+    p.end()
+    return out, [{**a, "fixed": True} if a["type"] in COVER_TYPES else a for a in annotations]
 
 
 # --- editor de texto en línea ------------------------------------------------
@@ -458,6 +479,8 @@ def annotation_hit(ann: dict, x: float, y: float, reach: float, line_w: float) -
     """¿Está el punto sobre la anotación? (coordenadas de imagen)
 
     Rectángulos y círculos solo cuentan por su borde: están vacíos por dentro."""
+    if ann.get("fixed"):
+        return False
     kind = ann["type"]
     pt = QPointF(x, y)
     if kind == "text":
@@ -594,7 +617,7 @@ class EditorCanvas(QWidget):
         self._hover: dict | None = None  # anotación bajo el cursor
         self._erase_from: tuple[float, float] | None = None
         self._erased = False
-        self._first_step = 1  # número del próximo círculo si no hay ninguno puesto
+        self.frame: dict | None = None  # fondo, margen, esquinas y sombra (ver framing.py)
         self.setMouseTracking(True)
 
     @property
@@ -699,17 +722,6 @@ class EditorCanvas(QWidget):
         self.changed.emit()
         self.update()
 
-    def reset(self, image: QImage) -> None:
-        """Nueva imagen de partida (tras guardar): sin anotaciones ni historial."""
-        self._first_step = self.next_step()  # tras guardar se sigue contando
-        self.image = image
-        self.annotations = []
-        self._undo.clear()
-        self._redo.clear()
-        self._draft = None
-        self._hover = None
-        self.select(None)
-
     def undo(self) -> None:
         if self._editor is not None:
             self._cancel_text()
@@ -762,7 +774,7 @@ class EditorCanvas(QWidget):
 
     # --- numeración ----------------------------------------------------------------
     def next_step(self) -> int:
-        return max((a["n"] + 1 for a in self.annotations if a["type"] == "step"), default=self._first_step)
+        return max((a["n"] + 1 for a in self.annotations if a["type"] == "step"), default=1)
 
     def set_step_number(self, ann: dict, number: int) -> None:
         """Cambia el número de un círculo; los siguientes que se pongan continúan desde el mayor."""
@@ -1310,13 +1322,20 @@ class EditorCanvas(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         target = QRectF(self.offset.x(), self.offset.y(), self.image.width() * self.scale, self.image.height() * self.scale)
-        p.drawImage(target, self.image)
-        # borde sutil alrededor de la imagen
-        p.setPen(QPen(QColor(255, 255, 255, 26), 1.0))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(target.adjusted(0.5, 0.5, -0.5, -0.5))
         lw = line_width_for(self.image.size())
         p.save()
+        if self.frame:
+            p.translate(self.offset)
+            p.scale(self.scale, self.scale)
+            framing.paint_backdrop(p, self.image.size(), self.frame, checker=True)
+            p.setClipPath(framing.outline(self.image.size(), self.frame))
+            p.resetTransform()
+        p.drawImage(target, self.image)
+        if not self.frame:
+            # borde sutil alrededor de la imagen
+            p.setPen(QPen(QColor(255, 255, 255, 26), 1.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(target.adjusted(0.5, 0.5, -0.5, -0.5))
         p.translate(self.offset)
         p.scale(self.scale, self.scale)
         for ann in self.annotations:
@@ -1363,6 +1382,7 @@ class EditorWindow(QWidget):
     closed = Signal(str)
     export_requested = Signal(object, str)  # imagen con anotaciones, extensión
     print_requested = Signal(object)
+    pin_requested = Signal(object, str)
 
     def __init__(self, path: str, settings=None, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1377,8 +1397,10 @@ class EditorWindow(QWidget):
         self._dirty = False
         self._annotations_saved = False
 
+        saved = None
         try:
-            self.image = load_qimage(path)
+            saved = edits.load(path)
+            self.image = saved.image if saved else load_qimage(path)
         except Exception as exc:
             dialogs.show_error(self, "No se pudo abrir la imagen", f"No se pudo abrir la imagen:\n{exc}")
             QTimer.singleShot(0, self.close)
@@ -1394,6 +1416,8 @@ class EditorWindow(QWidget):
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setStyleSheet("QScrollArea { background-color: #0A0D14; border-radius: 10px; }")
         self.canvas = EditorCanvas(self.image, self)
+        if saved is not None:
+            self.canvas.annotations, self.canvas.frame = saved.annotations, saved.frame
         self.canvas.changed.connect(self._canvas_changed)
         self.canvas.image_replaced.connect(self.zoom_fit)
         self.canvas.crop_changed.connect(self._sync_crop_bar)
@@ -1472,6 +1496,9 @@ class EditorWindow(QWidget):
         self.btn_ocr.setToolTip("Leer el texto de la imagen para copiarlo")
         self.btn_ocr.clicked.connect(self._read_text)
         lay.addWidget(self.btn_ocr)
+        self.btn_qr = self._tool_btn("", "qr", False, "Leer los códigos QR de la imagen")
+        self.btn_qr.clicked.connect(self._read_qr)
+        lay.addWidget(self.btn_qr)
         self.btn_hide = make_button("Ocultar datos", "secondaryBtn", "shield", "#DCE3F5", 16, bar)
         self.btn_hide.setToolTip("Buscar correos, teléfonos, tarjetas… y taparlos. Qué se oculta se elige en Ajustes.")
         self.btn_hide.clicked.connect(self._hide_sensitive)
@@ -1483,6 +1510,9 @@ class EditorWindow(QWidget):
         self.btn_export.setToolTip("Guardar una copia en PDF, JPG, WebP o PNG")
         self.btn_export.clicked.connect(self._show_export_menu)
         lay.addWidget(self.btn_export)
+        self.btn_pin = self._tool_btn("", "pin", False, "Fijar: dejarla flotando encima de las demás ventanas")
+        self.btn_pin.clicked.connect(lambda: self.pin_requested.emit(self._flat(), self.path))
+        lay.addWidget(self.btn_pin)
         self.btn_print = self._tool_btn("", "print", False, "")
         self.btn_print.setToolTip("Imprimir (Ctrl+P)")
         self.btn_print.clicked.connect(self._print)
@@ -1598,6 +1628,10 @@ class EditorWindow(QWidget):
         self.btn_redo.clicked.connect(self.canvas.redo)
         self.btn_redo.setEnabled(False)
         lay.addWidget(self.btn_redo)
+        self.btn_frame = self._tool_btn("Fondo", "frame", True, "Fondo, margen, sombra y esquinas redondeadas")
+        self.btn_frame.setChecked(self.canvas.frame is not None)
+        self.btn_frame.clicked.connect(self._choose_frame)
+        lay.addWidget(self.btn_frame)
 
         lay.addStretch(1)
 
@@ -1706,7 +1740,8 @@ class EditorWindow(QWidget):
 
     def _apply_view(self) -> None:
         vp = self.scroll.viewport().size()
-        iw, ih = max(1, self.canvas.image.width()), max(1, self.canvas.image.height())
+        total, margin = self._out_size(), framing.margin(self.canvas.image.size(), self.canvas.frame)
+        iw, ih = max(1, total.width()), max(1, total.height())
         fit = min(vp.width() / iw, vp.height() / ih)
         self.fit_scale = max(0.02, min(2.0, fit))
         if self.fit_mode:
@@ -1717,11 +1752,11 @@ class EditorWindow(QWidget):
             self.canvas.setFixedSize(max(1, vp.width()), max(1, vp.height()))
             ox = (vp.width() - iw * scale) / 2.0
             oy = (vp.height() - ih * scale) / 2.0
-            self.canvas.set_view(scale, QPointF(ox, oy))
+            self.canvas.set_view(scale, QPointF(ox + margin * scale, oy + margin * scale))
         else:
             cw, ch = max(1, int(math.ceil(iw * scale))), max(1, int(math.ceil(ih * scale)))
             self.canvas.setFixedSize(cw, ch)
-            self.canvas.set_view(scale, QPointF(0, 0))
+            self.canvas.set_view(scale, QPointF(margin * scale, margin * scale))
         self._update_info()
 
     def zoom_step(self, factor: float) -> None:
@@ -1747,9 +1782,13 @@ class EditorWindow(QWidget):
             return
         super().wheelEvent(event)
 
+    def _out_size(self) -> QSize:
+        """Tamaño con el que se guarda, con el margen del fondo."""
+        return framing.framed_size(self.canvas.image.size(), self.canvas.frame)
+
     def _update_info(self) -> None:
         scale = self.fit_scale if self.fit_mode else self.fit_scale * self.zoom_factor
-        self.info_label.setText(f"{self.canvas.image.width()} × {self.canvas.image.height()}  ·  {int(round(scale * 100))} %")
+        self.info_label.setText(f"{self._out_size().width()} × {self._out_size().height()}  ·  {int(round(scale * 100))} %")
 
     def _canvas_changed(self) -> None:
         self._dirty = True
@@ -1766,11 +1805,28 @@ class EditorWindow(QWidget):
         self._flash_timer.start(ms)
 
     def _flat(self) -> QImage:
-        """La imagen tal como se ve, con recorte y anotaciones."""
+        """La imagen tal como se ve, con recorte, anotaciones y fondo."""
         self.canvas.finish_text()
         if self.canvas.crop_sel is not None:
             self._apply_crop()
-        return render_flat(self.canvas.image, self.canvas.annotations)
+        return framing.apply(render_flat(self.canvas.image, self.canvas.annotations), self.canvas.frame)
+
+    def _choose_frame(self) -> None:
+        self.canvas.finish_text()
+        if self.canvas.crop_sel is not None:
+            self._apply_crop()
+        dialog = FrameDialog(render_flat(self.canvas.image, self.canvas.annotations), self.canvas.frame, self)
+        if dialog.exec():
+            self.set_frame(dialog.frame_style())
+        self.btn_frame.setChecked(self.canvas.frame is not None)
+        dialog.deleteLater()
+
+    def set_frame(self, frame: dict | None) -> None:
+        self.canvas.frame = frame
+        self.btn_frame.setChecked(frame is not None)
+        self._dirty = True
+        self.zoom_fit()
+        self.canvas.update()
 
     # --- leer texto y ocultar datos ------------------------------------------------
     def _run_reader(self, work, on_done) -> None:
@@ -1779,10 +1835,12 @@ class EditorWindow(QWidget):
         image = self.canvas.image
         pil = qimage_to_pil(render_flat(image, self.canvas.annotations))
 
+        readers = self.btn_ocr, self.btn_qr, self.btn_hide
+
         def finished(result, error: str) -> None:
             self._flash.hide()
-            self.btn_ocr.setEnabled(True)
-            self.btn_hide.setEnabled(True)
+            for button in readers:
+                button.setEnabled(True)
             if error:
                 dialogs.show_error(self, "No se pudo leer la imagen", error)
             elif self.canvas.image.cacheKey() != image.cacheKey():
@@ -1790,8 +1848,8 @@ class EditorWindow(QWidget):
             else:
                 on_done(result)
 
-        self.btn_ocr.setEnabled(False)
-        self.btn_hide.setEnabled(False)
+        for button in readers:
+            button.setEnabled(False)
         self._show_flash("Leyendo la imagen…", 60000)
         ReadTask(lambda: work(pil), finished, self)
 
@@ -1803,6 +1861,15 @@ class EditorWindow(QWidget):
                 self._show_flash("No se ha encontrado texto en la imagen", 3000)
 
         self._run_reader(ocr.read_text, done)
+
+    def _read_qr(self) -> None:
+        def done(codes: list[str]) -> None:
+            if codes:
+                QrDialog(codes, self).exec()
+            else:
+                self._show_flash("No se ha encontrado ningún código QR en la imagen", 3000)
+
+        self._run_reader(qr.read_codes, done)
 
     def _hide_sensitive(self) -> None:
         s = self.settings or config.Settings()
@@ -1842,17 +1909,31 @@ class EditorWindow(QWidget):
         if not ok:
             dialogs.show_warning(self, "No se pudo guardar", f"No se pudo guardar la imagen en:\n{self.path}")
             return
-        self.canvas.reset(flat)
         self._dirty = False
-        self.btn_undo.setEnabled(False)
-        self.btn_redo.setEnabled(False)
+        editable = self._keep_editable()
         try:
             capture_service.update_capture_size(self.path, flat.width(), flat.height())
         except Exception:
             pass
         self.saved.emit(self.path)
         self._apply_view()
-        self._show_flash("Cambios guardados")
+        if editable:
+            self._show_flash("Cambios guardados")
+        else:
+            self._show_flash("Imagen guardada, pero las anotaciones no se podrán cambiar cuando la cierres.", 5000)
+
+    def _keep_editable(self) -> bool:
+        """Conserva aparte la imagen sin anotaciones, para poder cambiarlas otro día."""
+        try:
+            image, annotations = fix_covers(self.canvas.image, self.canvas.annotations)
+            if self.canvas.frame or any(not a.get("fixed") for a in annotations):
+                edits.save(self.path, edits.Edit(image, annotations, self.canvas.frame))
+            else:
+                edits.remove(self.path)  # el archivo ya tiene todo lo que hay
+            return True
+        except Exception:
+            edits.remove(self.path)
+            return False
 
     def _open_folder(self) -> None:
         try:

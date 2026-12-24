@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import browser, config, paths, screen_capture, winapi
+from . import browser, config, edits, joiner, paths, screen_capture, winapi
 from .browser import BrowserError
 from .screen_capture import DesktopShot
 
@@ -248,16 +248,15 @@ def capture_browser_page(
     log=None,
     *, force_scroll: bool = False,
 ) -> CaptureOutcome:
-    """Captura la página completa del navegador que está en primer plano.
-    """
+    """Captura entero lo que está en primer plano: la página web o el documento de otra aplicación."""
     t0 = time.perf_counter()
     target = resolve_active_target(own_pids, exclude_hwnds)
     if not target:
         out = _fail(
             "browser_page",
-            "No hay ningún navegador en primer plano.",
-            "not_browser",
-            hint="Abre la página en tu navegador, deja su ventana delante y vuelve a intentarlo.",
+            "No hay ninguna ventana en primer plano.",
+            "no_window",
+            hint="Abre la página o el documento, deja su ventana delante y vuelve a intentarlo.",
         )
         out.elapsed = time.perf_counter() - t0
         return out
@@ -271,6 +270,10 @@ def capture_browser_page(
             pythoncom.CoUninitialize()
     except BrowserError as exc:
         log and log(f"browser error: {exc.code}: {exc}")
+        if exc.code in ("not_browser", "no_scroll"):
+            out = _capture_document(hwnd, pid, settings, log, scrolls=exc.code == "not_browser")
+            out.elapsed = time.perf_counter() - t0
+            return out
         out = _fail("browser_page", str(exc), exc.code, hint=exc.hint)
         out.elapsed = time.perf_counter() - t0
         return out
@@ -291,6 +294,38 @@ def capture_browser_page(
     if result.truncated:
         out.warning = "Captura parcial. Se alcanzó el límite de altura o de desplazamientos."
     out.elapsed = time.perf_counter() - t0
+    return out
+
+
+def _capture_document(hwnd: int, pid: int, settings: config.Settings, log=None, *, scrolls: bool = True) -> CaptureOutcome:
+    """Captura entero el documento de cualquier aplicación (Word, lectores de PDF...)."""
+    from .scroll_stitch import ScrollStitchError, capture_full_page_scroll
+
+    title = winapi.get_window_title(hwnd)
+    try:
+        if not scrolls:
+            raise ScrollStitchError("", "no_scroll")
+        result = capture_full_page_scroll(hwnd, pid, log=log, any_app=True)
+    except ScrollStitchError as exc:
+        if exc.code != "no_scroll":
+            return _fail("document", str(exc), exc.code)
+        # Todo cabe en la ventana (o no se deja desplazar): mejor eso que nada
+        image = None
+        if winapi.get_foreground_window() == hwnd:
+            image = screen_capture.capture_window(screen_capture.capture_desktop(), hwnd)
+        if image is None:
+            return _fail("document", str(exc) or "No se pudo capturar la ventana.", exc.code)
+        out = _finalize(image, "document", settings, title=title, method="window", log=log)
+        out.warning = " ".join(filter(None, (
+            out.warning, "No se ha encontrado nada que desplazar: se ha capturado la ventana tal como estaba.")))
+        return out
+    except Exception as exc:
+        log and log(f"document unexpected error: {exc!r}")
+        return _fail("document", f"No se pudo capturar el documento: {exc}", "unexpected")
+    out = _finalize(result.image, "document", settings, title=title, method=result.method, log=log)
+    if result.truncated:
+        out.warning = " ".join(filter(None, (
+            out.warning, "Captura parcial. El documento es más largo de lo que cabe en una imagen.")))
     return out
 
 
@@ -324,6 +359,18 @@ def capture_from_request(
 
 
 # --- Historial --------------------------------------------------------------
+def join_captures(files: list[str], options: dict, settings: config.Settings, log=None) -> CaptureOutcome:
+    """Une varias capturas y guarda el resultado como una más."""
+    try:
+        image = joiner.join(files, **options)
+    except joiner.JoinError as exc:
+        return _fail("joined", str(exc), "join_failed")
+    except Exception as exc:
+        log and log("join failed", repr(exc))
+        return _fail("joined", f"No se pudieron unir las capturas: {exc}", "join_failed")
+    return _finalize(image, "joined", settings, log=log)
+
+
 def finalize_video(result) -> CaptureOutcome:
     """Registra en el historial una grabación terminada."""
     if not result.ok:
@@ -372,6 +419,7 @@ def remove_capture(path: str, delete_file: bool = True) -> list[dict]:
         elif entry.get("thumb"):
             Path(entry["thumb"]).unlink(missing_ok=True)
     config.save_history(items)
+    edits.remove(path)  # tampoco debe quedar la imagen sin anotaciones
     if delete_file:
         try:
             os.remove(path)

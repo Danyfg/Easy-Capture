@@ -11,27 +11,30 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QFont, QGuiApplication, QIcon, QKeySequence
+from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QImage, QKeySequence
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QSystemTrayIcon
 
-from . import APP_ID, APP_NAME, __version__, browser, capture_service, config, paths, sound, winapi
+from . import APP_ID, APP_NAME, __version__, browser, capture_service, config, edits, paths, sound, winapi
 from .capture_service import CaptureOutcome
 from .hotkeys import HotkeyManager
 from .ui import dialogs
 from .ui import icons as ui_icons
 from .ui import theme
-from .ui.editor import EditorWindow, _send_to_recycle_bin
+from .ui.color_picker import ColorOverlay, color_texts
+from .ui.editor import EditorWindow, _send_to_recycle_bin, qimage_to_pil
+from .ui.join_dialog import JoinDialog
 from .ui.main_window import MainWindow
 from .ui.exporting import ExportManager
 from .ui.overlay import RegionSelector
-from .ui.reading import ReadTask, TextDialog
+from .ui.pin import PinManager
+from .ui.reading import QrDialog, ReadTask, TextDialog
 from .ui.recording import RecordBar, RecordDialog, RegionFrame
 from .ui.settings_dialog import SettingsDialog
 from .ui.toast import ToastManager
 from .video_recorder import Recorder, RecorderError, RecordingResult, preload
 
-CAPTURE_KINDS = ("browser_page", "region", "freeform", "fullscreen", "window", "video")
+CAPTURE_KINDS = ("browser_page", "region", "freeform", "fullscreen", "window", "video", "color")
 _CAPTURE_ALIASES = {
     "page": "browser_page", "pagina": "browser_page", "browser": "browser_page", "browser_page": "browser_page",
     "fullpage": "browser_page",
@@ -40,6 +43,7 @@ _CAPTURE_ALIASES = {
     "screen": "fullscreen", "fullscreen": "fullscreen", "pantalla": "fullscreen",
     "window": "window", "ventana": "window",
     "video": "video", "vídeo": "video",
+    "color": "color", "cuentagotas": "color",
 }
 
 _DEBUG_LOG = os.environ.get("EASY_CAPTURE_LOG", "")
@@ -83,6 +87,9 @@ class EasyCaptureApp(QObject):
         self._countdown_left = 0
         self._recorder: Recorder | None = None
         self.exports = ExportManager(self)
+        self.pins = PinManager(self)
+        self.pins.copy_requested.connect(self._copy_image)
+        self.pins.edit_requested.connect(self.open_editor)
         self._record_bar: RecordBar | None = None
         self._record_dialog: RecordDialog | None = None
         self._record_frame: RegionFrame | None = None
@@ -132,6 +139,14 @@ class EasyCaptureApp(QObject):
         self.window.set_recent(config.load_history())
         self._refresh_mode_state()
         self._mode_timer.start()
+        threading.Thread(target=self._prune_edits, daemon=True, name="EasyCapturePrune").start()
+
+    @staticmethod
+    def _prune_edits() -> None:
+        try:
+            edits.prune()
+        except OSError as exc:
+            _log("prune failed", repr(exc))
 
     # --- bandeja del sistema ---------------------------------------------------
     def _build_tray(self) -> QSystemTrayIcon | None:
@@ -154,6 +169,8 @@ class EasyCaptureApp(QObject):
             act.triggered.connect(lambda _=False, k=kind: self.request_capture(k))
         self._tray_video_action = menu.addAction(ui_icons.icon("video", "#DCE3F5", 16), "Grabar vídeo…")
         self._tray_video_action.triggered.connect(self.toggle_recording)
+        act_color = menu.addAction(ui_icons.icon("dropper", "#DCE3F5", 16), "Cuentagotas")
+        act_color.triggered.connect(lambda: self.request_capture("color"))
         menu.addSeparator()
         self._tray_mode_action = menu.addAction(ui_icons.icon("sparkle", "#C9D5FF", 16), "Abrir modo captura")
         self._tray_mode_action.triggered.connect(self._toggle_capture_browser)
@@ -357,6 +374,8 @@ class EasyCaptureApp(QObject):
         delay = int(self.settings.delay_seconds or 0)
         if kind in ("scroll", "video"):
             delay = max(3, delay)
+        if kind == "color":
+            delay = 0  # no es una captura: se elige sobre lo que haya en pantalla
         if kind == "video":
             self._pending_kind = kind
             QTimer.singleShot(250, self._choose_video_area)
@@ -377,7 +396,7 @@ class EasyCaptureApp(QObject):
     def _show_countdown(self) -> None:
         self.toasts.show_info(
             f"{'Grabando' if self._pending_kind == 'video' else 'Capturando'} en {self._countdown_left} s…",
-            ("Deja la web delante y suelta el ratón. La página se desplazará sola."
+            ("Deja delante la web o el documento y suelta el ratón. Se desplazará solo."
              if self._pending_kind == "scroll" else
              f"Para terminar pulsa «Detener»{self._stop_hint()}."
              if self._pending_kind == "video" else
@@ -402,10 +421,18 @@ class EasyCaptureApp(QObject):
         if kind in ("region", "freeform"):
             self._start_region(kind == "freeform")
             return
+        if kind == "color":
+            self._pick_color()
+            return
         if kind == "video":
             self._start_recording()
             return
         self._set_busy(True)
+        if kind in ("scroll", "browser_page", "window") and self.pins.pins:
+            # Las capturas fijadas saldrían encima de la ventana
+            self.pins.set_visible(False)
+            QTimer.singleShot(200, lambda: self._run_worker(kind, {}))
+            return
         self._run_worker(kind, {})
 
     def _start_region(self, freeform: bool = False) -> None:
@@ -419,6 +446,24 @@ class EasyCaptureApp(QObject):
             self._run_worker("freeform" if points else "region", {"shot": shot, "region": rect, "points": points})
 
         self.region_selector.start(done, freeform=freeform)
+
+    def _pick_color(self) -> None:
+        def done(result) -> None:
+            self._restore_main()
+            if result is None:
+                self.window.set_status("", "")
+                return
+            shot, (x, y, _r, _b), _points = result
+            hex_text, rgb_text = color_texts(QColor(*shot.image.convert("RGB").getpixel((x - shot.left, y - shot.top))))
+            self._copy_color(hex_text)
+            # También sin avisos de captura: es la única forma de ver el color elegido
+            self.toasts.show_color(hex_text, rgb_text, self._copy_color)
+
+        self.region_selector.start(done, overlay=ColorOverlay)
+
+    def _copy_color(self, text: str) -> None:
+        self.qapp.clipboard().setText(text)
+        self.window.set_status(f"Color copiado: {text}", "ok")
 
     def _on_region_cancelled(self) -> None:
         self._restore_main()
@@ -459,15 +504,17 @@ class EasyCaptureApp(QObject):
 
     def _on_capture_finished(self, outcome: CaptureOutcome) -> None:
         self._set_busy(False)
+        self.pins.set_visible(True)
         self._main_was_visible_backup = self._main_was_visible
         if outcome.ok:
             _log("capture ok", outcome.path)
-            if self.settings.play_sound:
+            if self.settings.play_sound and outcome.kind != "joined":
                 sound.play_capture_sound(True)
             self.window.set_recent(config.load_history())
-            bits = [f"«{outcome.label}» {'guardado' if outcome.kind == 'video' else 'guardada'}: {outcome.filename}"]
+            done = {"video": "guardado", "joined": "guardadas"}.get(outcome.kind, "guardada")
+            bits = [f"«{outcome.label}» {done}: {outcome.filename}"]
             if outcome.clip:
-                bits.append("copiada al portapapeles")
+                bits.append("copiadas al portapapeles" if outcome.kind == "joined" else "copiada al portapapeles")
             bits += filter(None, (outcome.warning, outcome.hint))
             self.window.set_status(" · ".join(bits), "ok")
             if self.settings.show_toast:
@@ -476,6 +523,7 @@ class EasyCaptureApp(QObject):
                     on_open=lambda p=outcome.path: self.open_editor(p),
                     on_folder=lambda p=outcome.path: self.reveal_in_folder(p),
                     on_copy=lambda p=outcome.path: self.copy_file_to_clipboard(p),
+                    on_pin=lambda p=outcome.path: self.pin_file(p),
                 )
         else:
             _log("capture failed", outcome.code, outcome.error)
@@ -618,6 +666,7 @@ class EasyCaptureApp(QObject):
         editor.closed.connect(lambda p=path: self._forget_editor(p))
         editor.export_requested.connect(lambda img, ext, e=editor: self.exports.export_image(img, e.path, ext, e))
         editor.print_requested.connect(lambda img, e=editor: self.exports.print_image(img, e.path, e))
+        editor.pin_requested.connect(lambda img, p: self.pins.pin(img, p))
         editor.show()
         editor.raise_()
         editor.activateWindow()
@@ -625,6 +674,38 @@ class EasyCaptureApp(QObject):
     def _forget_editor(self, path: str) -> None:
         self._editors.pop(path, None)
         self.window.set_recent(config.load_history())
+
+    def pin_file(self, path: str) -> None:
+        """Deja una captura guardada flotando encima de las demás ventanas."""
+        path = os.path.normpath(path)
+        image = QImage(path)
+        if image.isNull():
+            self.window.set_status("No se pudo abrir la captura para fijarla.", "error")
+            return
+        self.pins.pin(image, path)
+
+    def _copy_image(self, image: QImage) -> None:
+        ok = winapi.set_clipboard_image(qimage_to_pil(image))
+        self.window.set_status("Imagen copiada al portapapeles" if ok else "No se pudo copiar la imagen al portapapeles.",
+                               "ok" if ok else "error")
+
+    def join_captures(self, first: str = "") -> None:
+        """Elige varias capturas y las une en una nueva."""
+        if self._busy:
+            return
+        dialog = JoinDialog(config.load_history(), first, self.window)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        files, options = list(dialog.chosen), dialog.options()
+        dialog.deleteLater()
+        if not accepted or self._busy:
+            return
+        self._set_busy(True)
+        self.window.set_status("Uniendo las capturas…", "ok")
+        settings = replace(self.settings)
+        threading.Thread(
+            target=lambda: self.capture_finished.emit(capture_service.join_captures(files, options, settings, _log)),
+            daemon=True, name="EasyCaptureJoin",
+        ).start()
 
     def read_text(self, path: str) -> None:
         """Lee el texto de una captura guardada y lo enseña para copiarlo."""
@@ -646,6 +727,28 @@ class EasyCaptureApp(QObject):
                 TextDialog(text, self.window).exec()
 
         self.window.set_status("Leyendo el texto de la captura…", "ok")
+        ReadTask(work, done, self)
+
+    def read_qr(self, path: str) -> None:
+        """Lee los códigos QR de una captura guardada."""
+        from PIL import Image
+
+        from . import qr
+
+        def work() -> list[str]:
+            with Image.open(path) as image:
+                return qr.read_codes(image)
+
+        def done(codes, error: str) -> None:
+            self.window.set_status("", "")
+            if error:
+                dialogs.show_error(self.window, "No se pudo leer el código", error)
+            elif not codes:
+                dialogs.show_info(self.window, "Sin códigos QR", "No se ha encontrado ningún código QR en esta captura.")
+            else:
+                QrDialog(codes, self.window).exec()
+
+        self.window.set_status("Buscando códigos QR…", "ok")
         ReadTask(work, done, self)
 
     @staticmethod
@@ -761,6 +864,7 @@ class EasyCaptureApp(QObject):
             except Exception:
                 pass
         self._editors.clear()
+        self.pins.close_all()
         if self._tray is not None:
             self._tray.hide()
         self.window.close()
@@ -831,7 +935,7 @@ Uso: easy_capture [opciones]
 
 Opciones:
   --minimized            Inicia minimizado en la bandeja del sistema
-  --capture <tipo>       Captura al arrancar: page | region | freeform | fullscreen | window | video
+  --capture <tipo>       Captura al arrancar: page | region | freeform | fullscreen | window | video | color
   --selftest             Comprueba el funcionamiento interno y sale (diagnóstico)
   --version              Muestra la versión
   --help                 Muestra esta ayuda

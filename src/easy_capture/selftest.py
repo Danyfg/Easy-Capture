@@ -184,6 +184,21 @@ def run_selftest() -> int:
     except Exception as exc:
         bad("Lector de texto y datos sensibles", repr(exc))
 
+    # Códigos QR
+    try:
+        import zxingcpp
+
+        from . import qr
+
+        made = memoryview(zxingcpp.create_barcode("https://ejemplo.com", zxingcpp.BarcodeFormat.QRCode).to_image(scale=4))
+        codes = qr.read_codes(Image.frombytes("L", (made.shape[1], made.shape[0]), bytes(made)))
+        if codes == ["https://ejemplo.com"]:
+            good("Códigos QR", codes[0])
+        else:
+            bad("Códigos QR", f"lectura incorrecta: {codes!r}")
+    except Exception as exc:
+        bad("Códigos QR", repr(exc))
+
     # 7) Navegadores instalados y navegador para el modo captura
     try:
         installed = browser.installed_browsers()
@@ -219,6 +234,30 @@ def run_selftest() -> int:
             )
     except Exception as exc:
         bad("Traducciones de Qt (español)", repr(exc))
+
+    # 9) Fondos y unión de capturas
+    try:
+        import tempfile
+        from pathlib import Path
+
+        from PySide6.QtCore import QSize, Qt
+        from PySide6.QtGui import QImage
+
+        from . import framing, joiner
+
+        sample = QImage(200, 100, QImage.Format.Format_RGB888)
+        sample.fill(Qt.GlobalColor.red)
+        framed = framing.apply(sample, framing.DEFAULT)
+        with tempfile.TemporaryDirectory() as folder:
+            file = str(Path(folder) / "muestra.png")
+            framed.save(file, "PNG")
+            joined = joiner.join([file, file])
+        if framed.size() == framing.framed_size(QSize(200, 100), framing.DEFAULT) and joined.height == framed.height() * 2:
+            good("Fondos y unión de capturas")
+        else:
+            bad("Fondos y unión de capturas", f"tamaños inesperados: {framed.size()}, {joined.size}")
+    except Exception as exc:
+        bad("Fondos y unión de capturas", repr(exc))
 
     print()
     print("Resultado:", "todo correcto." if ok else "se encontraron problemas (revisa las líneas [FALLO]).")
