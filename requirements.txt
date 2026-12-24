@@ -5,5 +5,7 @@ psutil>=5.9.8
 pywin32>=306
 websocket-client>=1.9.2
 comtypes>=1.5.0
+av>=19.1.0
+PyAudioWPatch>=0.2.12.9
 uiautomation>=2.0.29
 brotli>=1.2.1

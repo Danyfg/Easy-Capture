@@ -31,6 +31,8 @@ class CaptureOutcome:
     title: str = ""
     method: str = ""
     warning: str = ""
+    thumb: str = ""  # miniatura aparte (vídeos)
+    duration: float = 0.0
     elapsed: float = 0.0
 
     @property
@@ -48,6 +50,7 @@ class CaptureOutcome:
             "url": self.url,
             "title": self.title,
             "method": self.method,
+            **({"thumb": self.thumb, "duration": self.duration} if self.kind == "video" else {}),
         }
 
 
@@ -272,6 +275,34 @@ def capture_from_request(
 
 
 # --- Historial --------------------------------------------------------------
+def finalize_video(result) -> CaptureOutcome:
+    """Registra en el historial una grabación terminada."""
+    if not result.ok:
+        return _fail("video", result.error, "recording_failed")
+    thumb = ""
+    if result.thumb is not None:
+        try:
+            folder = paths.data_dir() / "thumbs"
+            folder.mkdir(exist_ok=True)
+            target = folder / (Path(result.path).stem + ".jpg")
+            image = result.thumb.copy()
+            image.thumbnail((640, 640))
+            image.convert("RGB").save(target, "JPEG", quality=85)
+            thumb = str(target)
+        except Exception:
+            pass
+    outcome = CaptureOutcome(
+        ok=True, kind="video", label=config.KIND_LABELS["video"], path=result.path,
+        width=result.width, height=result.height, duration=result.duration, thumb=thumb,
+        warning=" ".join(result.warnings),
+    )
+    try:
+        config.add_history_entry(outcome.to_history())
+    except Exception:
+        pass
+    return outcome
+
+
 def update_capture_size(path: str, width: int, height: int) -> None:
     """Actualiza en el historial las dimensiones de una captura editada."""
     key = os.path.normcase(os.path.normpath(path))
@@ -285,7 +316,12 @@ def update_capture_size(path: str, width: int, height: int) -> None:
 
 def remove_capture(path: str, delete_file: bool = True) -> list[dict]:
     """Elimina una captura del historial y, si se pide, del disco."""
-    items = [e for e in config.load_history() if e.get("path") != path]
+    items = []
+    for entry in config.load_history():
+        if entry.get("path") != path:
+            items.append(entry)
+        elif entry.get("thumb"):
+            Path(entry["thumb"]).unlink(missing_ok=True)
     config.save_history(items)
     if delete_file:
         try:

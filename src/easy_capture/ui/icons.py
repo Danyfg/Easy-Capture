@@ -231,6 +231,41 @@ def _draw(name: str, p: QPainter) -> None:
         p.scale(-1, 1)
         _draw("undo", p)
         p.restore()
+    elif name == "export":
+        p.drawPath(_poly([(12, 14.5), (12, 3.5)]))
+        p.drawPath(_poly([(7.8, 7.7), (12, 3.5), (16.2, 7.7)]))
+        p.drawPath(_poly([(4, 13.5), (4, 20), (20, 20), (20, 13.5)]))
+    elif name == "print":
+        p.drawPath(_poly([(7, 8.5), (7, 3.5), (17, 3.5), (17, 8.5)]))
+        p.drawPath(_poly([(7, 17), (3.5, 17), (3.5, 8.5), (20.5, 8.5), (20.5, 17), (17, 17)]))
+        p.drawPath(_poly([(7, 13.5), (17, 13.5), (17, 20.5), (7, 20.5)], close=True))
+    elif name == "video":
+        p.drawPath(_rr(2.8, 6, 12.7, 12, 2.4))
+        p.drawPath(_poly([(15.5, 10.6), (21, 7.4), (21, 16.6), (15.5, 13.4)], close=True))
+    elif name in ("play", "pause", "stop"):
+        col = p.pen().color()
+        if name == "play":
+            path = _poly([(7.5, 5), (19, 12), (7.5, 19)], close=True)
+        elif name == "stop":
+            path = _rr(6, 6, 12, 12, 1.5)
+        else:
+            path = _rr(6.5, 5, 3.6, 14, 1)
+            path.addPath(_rr(13.9, 5, 3.6, 14, 1))
+        p.fillPath(path, col)
+    elif name == "mic":
+        p.drawPath(_rr(9, 3, 6, 11, 3))
+        q = QPainterPath()
+        q.moveTo(5.8, 11)
+        q.arcTo(QRectF(5.8, 5.2, 12.4, 12.4), 180, 180)
+        p.drawPath(q)
+        p.drawPath(_poly([(12, 17.6), (12, 21)]))
+    elif name == "speaker":
+        p.drawPath(_poly([(3.5, 9.3), (7.2, 9.3), (12, 5), (12, 19), (7.2, 14.7), (3.5, 14.7)], close=True))
+        for r in (3.6, 7):
+            q = QPainterPath()
+            q.arcMoveTo(QRectF(12.5 - r, 12 - r, 2 * r, 2 * r), 45)
+            q.arcTo(QRectF(12.5 - r, 12 - r, 2 * r, 2 * r), 45, -90)
+            p.drawPath(q)
     elif name == "undo":
         p.drawPath(_poly([(4.5, 10.5), (14.5, 10.5)]))
         q = QPainterPath()

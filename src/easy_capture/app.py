@@ -10,7 +10,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QFont, QGuiApplication, QIcon, QKeySequence
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QSystemTrayIcon
@@ -23,17 +23,21 @@ from .ui import icons as ui_icons
 from .ui import theme
 from .ui.editor import EditorWindow, _send_to_recycle_bin
 from .ui.main_window import MainWindow
+from .ui.exporting import ExportManager
 from .ui.overlay import RegionSelector
+from .ui.recording import RecordBar, RecordDialog, RegionFrame
 from .ui.settings_dialog import SettingsDialog
 from .ui.toast import ToastManager
+from .video_recorder import Recorder, RecorderError, RecordingResult, preload
 
-CAPTURE_KINDS = ("browser_page", "region", "fullscreen", "window")
+CAPTURE_KINDS = ("browser_page", "region", "fullscreen", "window", "video")
 _CAPTURE_ALIASES = {
     "page": "browser_page", "pagina": "browser_page", "browser": "browser_page", "browser_page": "browser_page",
     "fullpage": "browser_page",
     "region": "region", "región": "region",
     "screen": "fullscreen", "fullscreen": "fullscreen", "pantalla": "fullscreen",
     "window": "window", "ventana": "window",
+    "video": "video", "vídeo": "video",
 }
 
 _DEBUG_LOG = os.environ.get("EASY_CAPTURE_LOG", "")
@@ -61,6 +65,7 @@ def _server_name() -> str:
 class EasyCaptureApp(QObject):
     capture_finished = Signal(object)
     mode_launched = Signal(object, str, str)
+    recording_finished = Signal(object)
 
     def __init__(self, qapp: QApplication, minimized: bool = False, capture_on_start: str = ""):
         super().__init__()
@@ -74,6 +79,13 @@ class EasyCaptureApp(QObject):
         self._mode_loading = False
         self._pending_kind: str | None = None
         self._countdown_left = 0
+        self._recorder: Recorder | None = None
+        self.exports = ExportManager(self)
+        self._record_bar: RecordBar | None = None
+        self._record_dialog: RecordDialog | None = None
+        self._record_frame: RegionFrame | None = None
+        self._video_rect: tuple[int, int, int, int] | None = None
+        self._main_after_video = False
         self._start_minimized = minimized
         self._capture_on_start = capture_on_start
         self.hotkey_failures: dict[str, str] = {}
@@ -111,6 +123,7 @@ class EasyCaptureApp(QObject):
         self.hotkeys.activated.connect(self._on_hotkey)
         self.capture_finished.connect(self._on_capture_finished)
         self.mode_launched.connect(self._on_mode_launched)
+        self.recording_finished.connect(self._on_recording_finished)
 
         self.register_hotkeys(update_ui=False)
         self.window.refresh(self.settings, self.hotkey_failures)
@@ -136,6 +149,8 @@ class EasyCaptureApp(QObject):
         ):
             act = menu.addAction(ui_icons.icon(icon_name, "#DCE3F5", 16), label)
             act.triggered.connect(lambda _=False, k=kind: self.request_capture(k))
+        self._tray_video_action = menu.addAction(ui_icons.icon("video", "#DCE3F5", 16), "Grabar vídeo…")
+        self._tray_video_action.triggered.connect(self.toggle_recording)
         menu.addSeparator()
         self._tray_mode_action = menu.addAction(ui_icons.icon("sparkle", "#C9D5FF", 16), "Abrir modo captura")
         self._tray_mode_action.triggered.connect(self._toggle_capture_browser)
@@ -320,6 +335,13 @@ class EasyCaptureApp(QObject):
     def request_capture(self, kind: str) -> None:
         if kind not in CAPTURE_KINDS and kind != "scroll":
             return
+        if kind == "video" and self._recorder is not None:
+            self.stop_recording()
+            return
+        if self._record_dialog is not None:
+            if kind == "video":
+                self._record_dialog.accept()  # el atajo equivale a «Empezar a grabar»
+            return
         if self._busy or self.region_selector.active or self._countdown_timer.isActive() or self._pending_kind:
             return
         _log("request_capture", kind)
@@ -328,9 +350,12 @@ class EasyCaptureApp(QObject):
             self.window.hide()
         self.toasts.dismiss()
         delay = int(self.settings.delay_seconds or 0)
-        if kind == "scroll":
+        if kind in ("scroll", "video"):
             delay = max(3, delay)
-        if delay > 0:
+        if kind == "video":
+            self._pending_kind = kind
+            QTimer.singleShot(250, self._choose_video_area)
+        elif delay > 0:
             self._pending_kind = kind
             self._countdown_left = delay
             QTimer.singleShot(250, self._start_countdown)
@@ -346,9 +371,11 @@ class EasyCaptureApp(QObject):
 
     def _show_countdown(self) -> None:
         self.toasts.show_info(
-            f"Capturando en {self._countdown_left} s…",
+            f"{'Grabando' if self._pending_kind == 'video' else 'Capturando'} en {self._countdown_left} s…",
             ("Deja la web delante y suelta el ratón. La página se desplazará sola."
              if self._pending_kind == "scroll" else
+             f"Para terminar pulsa «Detener»{self._stop_hint()}."
+             if self._pending_kind == "video" else
              "Coloca la pantalla como quieras: la captura se hará automáticamente."),
             timeout_ms=1500, icon_name="camera", animate=False,
         )
@@ -369,6 +396,9 @@ class EasyCaptureApp(QObject):
         _log("begin_capture", kind)
         if kind == "region":
             self._start_region()
+            return
+        if kind == "video":
+            self._start_recording()
             return
         self._set_busy(True)
         self._run_worker(kind, {})
@@ -429,7 +459,7 @@ class EasyCaptureApp(QObject):
             if self.settings.play_sound:
                 sound.play_capture_sound(True)
             self.window.set_recent(config.load_history())
-            bits = [f"«{outcome.label}» guardada: {outcome.filename}"]
+            bits = [f"«{outcome.label}» {'guardado' if outcome.kind == 'video' else 'guardada'}: {outcome.filename}"]
             if outcome.clip:
                 bits.append("copiada al portapapeles")
             if outcome.warning:
@@ -448,6 +478,106 @@ class EasyCaptureApp(QObject):
             self.toasts.show_error(outcome)
         self._restore_main()
 
+    # --- vídeo ------------------------------------------------------------------------
+    def _stop_hint(self) -> str:
+        if not self.settings.hotkeys_enabled or "video" in self.hotkey_failures:
+            return ""
+        return f" o {self.settings.hotkeys.get('video', '')}"
+
+    def toggle_recording(self) -> None:
+        """Botón y bandeja: pregunta las opciones, o detiene la grabación en curso."""
+        if self._recorder is not None:
+            self.stop_recording()
+            return
+        if self._busy or self.region_selector.active or self._pending_kind or QApplication.activeModalWidget():
+            return
+        dialog = RecordDialog(self.settings, self.window if self.window.isVisible() else None)
+        self._record_dialog = dialog
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        self._record_dialog = None
+        dialog.deleteLater()
+        if accepted:
+            dialog.apply_to(self.settings)
+            self.save_settings()
+            self.request_capture("video")
+
+    def _choose_video_area(self) -> None:
+        # La primera carga tarda: se adelanta mientras corre la cuenta atrás
+        threading.Thread(target=preload, daemon=True, name="EasyCapturePreload").start()
+
+        def begin(rect) -> None:
+            self._video_rect = rect
+            self._countdown_left = max(3, int(self.settings.delay_seconds or 0))
+            self._start_countdown()
+
+        def chosen(result) -> None:
+            if result is None:
+                self._pending_kind = None
+                self._restore_main()
+                self.window.set_status("Grabación cancelada.", "")
+            else:
+                begin(result[1])
+
+        if self.settings.video_area == "region":
+            self.region_selector.start(chosen)
+        else:
+            begin(winapi.monitor_at_point(*winapi.get_cursor_pos()).rect)
+
+    def _start_recording(self) -> None:
+        rect, self._video_rect = self._video_rect, None
+        self._main_after_video, self._main_was_visible = self._main_was_visible, False
+        try:
+            try:
+                path = config.build_capture_path(Path(self.settings.output_dir), "video")
+            except OSError:
+                path = config.build_capture_path(paths.default_output_dir(), "video")
+            recorder = Recorder(
+                str(path), rect, system_audio=self.settings.video_system_audio,
+                microphone=self.settings.video_microphone, on_finished=self.recording_finished.emit, log=_log,
+            )
+        except Exception as exc:
+            _log("recording failed to start", repr(exc))
+            text = str(exc) if isinstance(exc, RecorderError) else f"No se pudo iniciar la grabación: {exc}"
+            self._on_recording_finished(RecordingResult(error=text))
+            return
+        self._recorder = recorder
+        if self.settings.video_area == "region":
+            self._record_frame = RegionFrame(recorder.rect)
+            self._record_frame.show()
+        self._record_bar = RecordBar(recorder)
+        self._record_bar.stop_requested.connect(self.stop_recording)
+        self._record_bar.place(recorder.rect)
+        self._record_bar.show()
+        self._sync_recording_ui(True)
+        recorder.start()
+
+    def stop_recording(self) -> None:
+        if self._recorder is not None:
+            self._recorder.stop()
+        if self._record_bar is not None:
+            self._record_bar.set_saving()
+
+    def _sync_recording_ui(self, recording: bool) -> None:
+        self.window.set_recording(recording)
+        if self._tray is not None:
+            self._tray_video_action.setText("Detener grabación" if recording else "Grabar vídeo…")
+            self._tray.setToolTip("Easy Capture — grabando vídeo" if recording
+                                  else "Easy Capture — capturas y páginas completas")
+
+    def _on_recording_finished(self, result: RecordingResult) -> None:
+        self._recorder = None
+        for widget in (self._record_bar, self._record_frame):
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        self._record_bar = self._record_frame = None
+        self._sync_recording_ui(False)
+        outcome = capture_service.finalize_video(result)
+        self._main_was_visible = self._main_was_visible or self._main_after_video
+        self._main_after_video = False
+        if not self.quitting:
+            self._on_capture_finished(outcome)
+
     # --- capturas: abrir, copiar, eliminar, carpeta -----------------------------------
     def open_editor(self, path: str) -> None:
         path = os.path.normpath(path)
@@ -456,6 +586,13 @@ class EasyCaptureApp(QObject):
                 CaptureOutcome(ok=False, kind="window", error="La captura ya no existe en disco.", code="missing"),
             )
             self.window.set_recent(config.load_history())
+            return
+        if path.lower().endswith(".mp4"):
+            try:
+                os.startfile(path)  # type: ignore[attr-defined]
+            except OSError as exc:
+                _log("play failed", repr(exc))
+                self.window.set_status("No hay ninguna aplicación para reproducir el vídeo.", "error")
             return
         existing = self._editors.get(path)
         if existing is not None:
@@ -474,6 +611,8 @@ class EasyCaptureApp(QObject):
         editor.setWindowIcon(self.app_icon)
         self._editors[path] = editor
         editor.closed.connect(lambda p=path: self._forget_editor(p))
+        editor.export_requested.connect(lambda img, ext, e=editor: self.exports.export_image(img, e.path, ext, e))
+        editor.print_requested.connect(lambda img, e=editor: self.exports.print_image(img, e.path, e))
         editor.show()
         editor.raise_()
         editor.activateWindow()
@@ -482,7 +621,18 @@ class EasyCaptureApp(QObject):
         self._editors.pop(path, None)
         self.window.set_recent(config.load_history())
 
+    @staticmethod
+    def log(*parts) -> None:
+        _log(*parts)
+
     def copy_file_to_clipboard(self, path: str) -> None:
+        if path.lower().endswith(".mp4"):
+            # Se copia el archivo: se puede pegar en una carpeta, un correo o un chat
+            data = QMimeData()
+            data.setUrls([QUrl.fromLocalFile(path)])
+            self.qapp.clipboard().setMimeData(data)
+            self.window.set_status(f"Vídeo copiado al portapapeles: {os.path.basename(path)}", "ok")
+            return
         try:
             from PIL import Image
 
@@ -564,6 +714,14 @@ class EasyCaptureApp(QObject):
         self.quitting = True
         self.save_settings()
         self._countdown_timer.stop()
+        if self._recorder is not None:
+            # No perder lo grabado: se cierra bien el archivo antes de salir
+            self.recording_finished.disconnect(self._on_recording_finished)
+            self._recorder.stop()
+            result = self._recorder.wait(15)
+            if result is not None:
+                self._on_recording_finished(result)
+        self.exports.cancel_all()
         self._mode_timer.stop()
         try:
             self.hotkeys.clear()
@@ -646,7 +804,7 @@ Uso: easy_capture [opciones]
 
 Opciones:
   --minimized            Inicia minimizado en la bandeja del sistema
-  --capture <tipo>       Captura al arrancar: page | region | fullscreen | window
+  --capture <tipo>       Captura al arrancar: page | region | fullscreen | window | video
   --selftest             Comprueba el funcionamiento interno y sale (diagnóstico)
   --version              Muestra la versión
   --help                 Muestra esta ayuda

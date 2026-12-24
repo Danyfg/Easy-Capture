@@ -50,6 +50,7 @@ if _pyside and (_pyside / "translations").is_dir():
 # se declaran explícitamente para que el análisis estático de PyInstaller no los pierda.
 hiddenimports = [
     "PySide6.QtNetwork",
+    "PySide6.QtPrintSupport",
     "PIL.Image",
     "psutil",
     "websocket",
@@ -63,6 +64,8 @@ hiddenimports = [
     "win32api",
     "pywintypes",
     "pythoncom",
+    "av",
+    "pyaudiowpatch",
 ]
 
 # Módulos de Qt / biblioteca estándar que la aplicación no usa y que no hace falta arrastrar.
@@ -83,7 +86,6 @@ excludes = [
     "PySide6.QtDBus",
     "PySide6.QtXml",
     "PySide6.QtConcurrent",
-    "PySide6.QtPrintSupport",
     "PySide6.QtSvg",
     "PySide6.QtSvgWidgets",
     "PySide6.QtWebSockets",

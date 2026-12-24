@@ -1,12 +1,15 @@
 """Notificación flotante (toast) que no roba el foco."""
 from __future__ import annotations
 
+import os
+
 from typing import Callable
 
 from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation, QTimer, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPixmap
 from PySide6.QtWidgets import QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
+from ..video_recorder import format_duration
 from . import icons
 from .theme import COLORS
 from .widgets import make_button, repolish, rounded_thumbnail
@@ -275,26 +278,38 @@ class ToastManager(QObject):
             extra = outcome.warning
             extra_obj = "toastWarn"
         body = f"{outcome.width} × {outcome.height} px  ·  {outcome.filename}"
+        video = outcome.kind == "video"
+        if video:
+            body = f"{format_duration(outcome.duration)}  ·  {body}"
         if outcome.kind == "browser_page":
             how = "Modo captura (CDP)" if outcome.method == "cdp" else "Desplazamiento automático"
             body += f"  ·  {how}"
         self.toast.set_content(
-            f"{outcome.label} capturada",
+            "Vídeo guardado" if video else f"{outcome.label} capturada",
             body,
-            thumb_path=outcome.path,
+            thumb_path=outcome.thumb or outcome.path,
             extra=extra,
             extra_object=extra_obj,
             actions=[
                 ("Copiar", "copy", on_copy),
-                ("Abrir", "zoom", on_open),
+                ("Reproducir", "play", on_open) if video else ("Abrir", "zoom", on_open),
                 ("Carpeta", "folder", on_folder),
             ],
         )
         self._popup(5200)
 
+    def show_exported(self, path: str, on_open: Callable[[], None], on_folder: Callable[[], None]) -> None:
+        size = os.path.getsize(path) / 1024
+        text = f"{size / 1024:.1f} MB".replace(".", ",") if size >= 1024 else f"{max(1, round(size))} KB"
+        self.toast.set_content(
+            "Exportado", f"{text}  ·  {os.path.basename(path)}", icon_name="export", icon_color="#9FB4FF",
+            actions=[("Abrir", "open", on_open), ("Carpeta", "folder", on_folder)],
+        )
+        self._popup(5200)
+
     def show_error(self, outcome) -> None:
         self.toast.set_content(
-            "No se pudo capturar",
+            "No se pudo grabar" if outcome.kind == "video" else "No se pudo capturar",
             outcome.error or "Ha ocurrido un error inesperado.",
             icon_name="warning",
             icon_color=COLORS["warning"],

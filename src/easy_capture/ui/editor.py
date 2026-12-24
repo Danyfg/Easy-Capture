@@ -11,12 +11,13 @@ from PySide6.QtGui import (
     QColor, QFont, QFontMetricsF, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+    QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu,
     QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 from PySide6.QtWidgets import QSizePolicy
 
 from .. import capture_service, winapi
+from ..exporter import IMAGE_FORMATS
 from . import dialogs, icons
 from .theme import COLORS, preferred_font
 from .widgets import make_button, make_label, set_prop
@@ -1254,6 +1255,8 @@ class EditorWindow(QWidget):
     saved = Signal(str)
     deleted = Signal(str)
     closed = Signal(str)
+    export_requested = Signal(object, str)  # imagen con anotaciones, extensión
+    print_requested = Signal(object)
 
     def __init__(self, path: str, settings=None, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1361,6 +1364,14 @@ class EditorWindow(QWidget):
         self.btn_copy = make_button("Copiar", "secondaryBtn", "copy", "#DCE3F5", 16, bar)
         self.btn_copy.clicked.connect(self._copy)
         lay.addWidget(self.btn_copy)
+        self.btn_export = make_button("Exportar", "secondaryBtn", "export", "#DCE3F5", 16, bar)
+        self.btn_export.setToolTip("Guardar una copia en PDF, JPG, WebP o PNG")
+        self.btn_export.clicked.connect(self._show_export_menu)
+        lay.addWidget(self.btn_export)
+        self.btn_print = make_button("Imprimir", "secondaryBtn", "print", "#DCE3F5", 16, bar)
+        self.btn_print.setToolTip("Imprimir (Ctrl+P)")
+        self.btn_print.clicked.connect(self._print)
+        lay.addWidget(self.btn_print)
         self.btn_save = make_button("Guardar", "primaryBtnSmall", "save", "#FFFFFF", 16, bar)
         self.btn_save.clicked.connect(self._save)
         lay.addWidget(self.btn_save)
@@ -1636,19 +1647,29 @@ class EditorWindow(QWidget):
         self._flash.raise_()
         self._flash_timer.start(ms)
 
-    def _copy(self) -> None:
+    def _flat(self) -> QImage:
+        """La imagen tal como se ve, con recorte y anotaciones."""
         self.canvas.finish_text()
         if self.canvas.crop_sel is not None:
             self._apply_crop()
-        flat = render_flat(self.canvas.image, self.canvas.annotations)
+        return render_flat(self.canvas.image, self.canvas.annotations)
+
+    def _show_export_menu(self) -> None:
+        menu = QMenu(self)
+        for ext, name in IMAGE_FORMATS.items():
+            menu.addAction(f"{name} (*{ext})", lambda e=ext: self.export_requested.emit(self._flat(), e))
+        menu.exec(self.btn_export.mapToGlobal(self.btn_export.rect().bottomLeft()))
+
+    def _print(self) -> None:
+        self.print_requested.emit(self._flat())
+
+    def _copy(self) -> None:
+        flat = self._flat()
         ok = winapi.set_clipboard_image(qimage_to_pil(flat))
         self._show_flash("Imagen copiada al portapapeles" if ok else "No se pudo copiar al portapapeles")
 
     def _save(self) -> None:
-        self.canvas.finish_text()
-        if self.canvas.crop_sel is not None:
-            self._apply_crop()
-        flat = render_flat(self.canvas.image, self.canvas.annotations)
+        flat = self._flat()
         ok = flat.save(self.path, "PNG")
         if not ok:
             dialogs.show_warning(self, "No se pudo guardar", f"No se pudo guardar la imagen en:\n{self.path}")
@@ -1727,6 +1748,9 @@ class EditorWindow(QWidget):
             return
         if event.key() == Qt.Key.Key_S and (mods & Qt.KeyboardModifier.ControlModifier):
             self._save()
+            return
+        if event.key() == Qt.Key.Key_P and (mods & Qt.KeyboardModifier.ControlModifier):
+            self._print()
             return
         if event.key() == Qt.Key.Key_C and (mods & Qt.KeyboardModifier.ControlModifier):
             self._copy()

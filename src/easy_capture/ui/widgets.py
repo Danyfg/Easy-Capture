@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QListView, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from ..exporter import IMAGE_FORMATS, VIDEO_FORMATS
 from . import icons
 from .theme import COLORS
 
@@ -304,6 +305,8 @@ class RecentCard(ClickableFrame):
     open_requested = Signal(str)
     copy_requested = Signal(str)
     folder_requested = Signal(str)
+    export_requested = Signal(str, str)
+    print_requested = Signal(str)
     delete_requested = Signal(str)
 
     THUMB_W, THUMB_H = 168, 98
@@ -324,7 +327,17 @@ class RecentCard(ClickableFrame):
         lay.setSpacing(5)
         thumb = QLabel(self)
         thumb.setFixedSize(self.THUMB_W, self.THUMB_H)
-        thumb.setPixmap(rounded_thumbnail(self.path, self.THUMB_W, self.THUMB_H, 8, 2.0))
+        self.is_video = entry.get("kind") == "video"
+        pixmap = rounded_thumbnail(str(entry.get("thumb") or self.path), self.THUMB_W, self.THUMB_H, 8, 2.0)
+        if self.is_video:
+            p = QPainter(pixmap)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(10, 13, 20, 190))
+            p.drawEllipse(QPointF(self.THUMB_W / 2, self.THUMB_H / 2), 19, 19)
+            p.drawPixmap(self.THUMB_W // 2 - 10, self.THUMB_H // 2 - 10, icons.pixmap("play", "#FFFFFF", 20))
+            p.end()
+        thumb.setPixmap(pixmap)
         thumb.setStyleSheet("background: transparent;")
         lay.addWidget(thumb)
 
@@ -338,6 +351,10 @@ class RecentCard(ClickableFrame):
 
         w, h = entry.get("width", 0), entry.get("height", 0)
         meta_bits = []
+        if self.is_video:
+            seconds = int(entry.get("duration") or 0)
+            meta_bits.append(f"{seconds // 60:02d}:{seconds % 60:02d}")
+            w = h = 0
         if w and h:
             meta_bits.append(f"{w} × {h}")
         when = format_when(entry.get("created"))
@@ -348,9 +365,15 @@ class RecentCard(ClickableFrame):
 
     def _show_menu(self, global_pos) -> None:
         menu = QMenu(self)
-        menu.addAction(icons.icon("zoom", "#DCE3F5", 16), "Abrir y editar", lambda: self.open_requested.emit(self.path))
-        menu.addAction(icons.icon("copy", "#DCE3F5", 16), "Copiar imagen", lambda: self.copy_requested.emit(self.path))
+        menu.addAction(icons.icon("zoom", "#DCE3F5", 16), "Reproducir" if self.is_video else "Abrir y editar", lambda: self.open_requested.emit(self.path))
+        menu.addAction(icons.icon("copy", "#DCE3F5", 16), "Copiar vídeo" if self.is_video else "Copiar imagen", lambda: self.copy_requested.emit(self.path))
         menu.addAction(icons.icon("folder", "#DCE3F5", 16), "Abrir carpeta", lambda: self.folder_requested.emit(self.path))
+        menu.addSeparator()
+        sub = menu.addMenu(icons.icon("export", "#DCE3F5", 16), "Exportar como")
+        for ext, name in (VIDEO_FORMATS if self.is_video else IMAGE_FORMATS).items():
+            sub.addAction(f"{name} (*{ext})", lambda e=ext: self.export_requested.emit(self.path, e))
+        if not self.is_video:
+            menu.addAction(icons.icon("print", "#DCE3F5", 16), "Imprimir…", lambda: self.print_requested.emit(self.path))
         menu.addSeparator()
         menu.addAction(icons.icon("trash", "#FFB0BA", 16), "Eliminar", lambda: self.delete_requested.emit(self.path))
         menu.exec(global_pos)

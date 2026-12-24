@@ -88,7 +88,7 @@ class MainWindow(QMainWindow):
         self.app = app
         self._loading = False
         self.setWindowTitle("Easy Capture")
-        self.setMinimumSize(900, 560)
+        self.setMinimumSize(1040, 600)
         self.resize(1040, 610)
 
         self.page_scroll = QScrollArea(self)
@@ -133,7 +133,7 @@ class MainWindow(QMainWindow):
         geo = screen.availableGeometry()
         w = min(self.width(), geo.width() - 60)
         h = min(self.height(), geo.height() - 60)
-        self.resize(max(900, w), max(560, h))
+        self.resize(max(1040, w), max(600, h))
         self.move(geo.x() + (geo.width() - self.width()) // 2, geo.y() + (geo.height() - self.height()) // 2)
 
     def _build_header(self) -> QHBoxLayout:
@@ -167,10 +167,14 @@ class MainWindow(QMainWindow):
             ("region", "Región", "Arrastra para elegir qué capturar", "region", "#3DDC97"),
             ("window", "Ventana activa", "La ventana que tengas en primer plano", "window", "#FFB454"),
             ("scroll", "Pantalla con scroll", "Captura la web entera de arriba abajo", "page", "#B59BFF"),
+            ("video", "Grabar vídeo", "Pantalla o región, con o sin audio", "video", "#FF7A88"),
         ]
         for kind, title, desc, icon_name, accent in specs:
             card = CaptureCard(kind, title, desc, icon_name, accent, self)
-            card.clicked.connect(lambda k=kind: self.app.request_capture(k))
+            if kind == "video":
+                card.clicked.connect(self.app.toggle_recording)
+            else:
+                card.clicked.connect(lambda k=kind: self.app.request_capture(k))
             self.cards[kind] = card
             row.addWidget(card, 1)
         return row
@@ -234,7 +238,7 @@ class MainWindow(QMainWindow):
     def _update_scroll_delay(self, seconds: int) -> None:
         delay = max(3, seconds)
         card = self.cards["scroll"]
-        card.desc_lbl.setText(f"Deja la web delante en {delay} s. El scroll es automático.")
+        card.desc_lbl.setText(f"Deja la web delante en {delay} s; baja sola.")
         card.setToolTip(f"Pulsa y deja el navegador delante en {delay} segundos. Después, no muevas el ratón.")
 
     def _update_toggle_icons(self) -> None:
@@ -269,6 +273,11 @@ class MainWindow(QMainWindow):
             if self.status_label.property("state") == "busy":
                 self.set_status("", "")
 
+    def set_recording(self, recording: bool) -> None:
+        card = self.cards["video"]
+        card.title_lbl.setText("Detener grabación" if recording else "Grabar vídeo")
+        card.desc_lbl.setText("Grabando ahora mismo" if recording else "Pantalla o región, con o sin audio")
+
     def set_status(self, text: str, state: str = "") -> None:
         self.status_label.setText(text)
         self.status_label.setProperty("state", state)
@@ -291,6 +300,8 @@ class MainWindow(QMainWindow):
             card.open_requested.connect(self.app.open_editor)
             card.copy_requested.connect(self.app.copy_file_to_clipboard)
             card.folder_requested.connect(self.app.reveal_in_folder)
+            card.export_requested.connect(self.app.exports.export_file)
+            card.print_requested.connect(self.app.exports.print_file)
             card.delete_requested.connect(lambda p: self.app.delete_capture(p, confirm=True))
             lay.addWidget(card)
             shown += 1

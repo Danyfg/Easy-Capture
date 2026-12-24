@@ -118,6 +118,56 @@ def run_selftest() -> int:
     except Exception as exc:
         bad("Pillow", repr(exc))
 
+    # Grabación de vídeo: codifica un MP4 mínimo con audio
+    try:
+        import tempfile
+
+        import av
+        import pyaudiowpatch  # noqa: F401
+
+        from .video_recorder import Mp4Writer
+
+        with tempfile.TemporaryDirectory() as folder:
+            target = os.path.join(folder, "prueba.mp4")
+            writer = Mp4Writer(target, 64, 64, 30, True)
+            for i in range(10):
+                writer.video(av.VideoFrame(64, 64, "bgr0"), i)
+                writer.audio(bytes(1600 * 4))
+            writer.close()
+            with av.open(target) as check:
+                frames = sum(1 for _ in check.decode(video=0))
+        if frames == 10:
+            good("Grabación de vídeo (H.264 + AAC)", f"PyAV {av.__version__}")
+        else:
+            bad("Grabación de vídeo (H.264 + AAC)", f"{frames} de 10 fotogramas")
+    except Exception as exc:
+        bad("Grabación de vídeo (H.264 + AAC)", repr(exc))
+
+    # Exportación e impresión
+    try:
+        import tempfile
+
+        from PySide6.QtGui import QColor, QImage
+        from PySide6.QtPrintSupport import QPrinterInfo
+
+        from .exporter import IMAGE_FORMATS, export
+
+        picture = QImage(64, 64, QImage.Format.Format_RGB888)
+        picture.fill(QColor("#336699"))
+        with tempfile.TemporaryDirectory() as folder:
+            for ext in IMAGE_FORMATS:
+                export(picture, os.path.join(folder, "prueba" + ext))
+            clip = os.path.join(folder, "prueba.mp4")
+            writer = Mp4Writer(clip, 64, 64, 30, False)
+            for i in range(15):
+                writer.video(av.VideoFrame(64, 64, "bgr0"), i)
+            writer.close()
+            export(clip, os.path.join(folder, "prueba.gif"))
+        good("Exportación (PDF, JPG, WebP, PNG, GIF)", "todos los formatos")
+        good("Impresión", f"{len(QPrinterInfo.availablePrinterNames())} impresoras instaladas")
+    except Exception as exc:
+        bad("Exportación e impresión", repr(exc))
+
     # 7) Navegadores instalados y navegador para el modo captura
     try:
         installed = browser.installed_browsers()

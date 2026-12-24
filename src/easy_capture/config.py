@@ -20,6 +20,7 @@ DEFAULT_HOTKEYS = {
     "fullscreen": "Ctrl+Alt+P",
     "window": "Ctrl+Alt+W",
     "browser_page": "Ctrl+Alt+F",
+    "video": "Ctrl+Alt+V",
 }
 
 HOTKEY_LABELS = {
@@ -27,6 +28,7 @@ HOTKEY_LABELS = {
     "region": "Capturar región",
     "fullscreen": "Capturar pantalla completa",
     "window": "Capturar ventana activa",
+    "video": "Grabar vídeo / detener",
 }
 
 MAX_HISTORY = 40
@@ -45,6 +47,10 @@ class Settings:
     debug_port: int = 9222
     confirm_delete: bool = True
     show_toast: bool = True
+    export_dir: str = ""  # última carpeta de «Exportar»; vacío = carpeta de capturas
+    video_area: str = "fullscreen"  # fullscreen | region
+    video_system_audio: bool = True
+    video_microphone: bool = False
 
     def __post_init__(self) -> None:
         if not self.output_dir:
@@ -156,6 +162,7 @@ KIND_LABELS = {
     "region": "Región",
     "window": "Ventana",
     "browser_page": "Pantalla con scroll",
+    "video": "Vídeo",
 }
 
 _KIND_PREFIX = {
@@ -163,18 +170,20 @@ _KIND_PREFIX = {
     "region": "Captura_region",
     "window": "Captura_ventana",
     "browser_page": "Pagina_web",
+    "video": "Video",
 }
 
 
 def build_capture_path(output_dir: Path, kind: str, when: float | None = None) -> Path:
-    """Genera una ruta única: <carpeta>/<prefijo>_AAAAMMDD_HHMMSS.png"""
+    """Genera una ruta única: <carpeta>/<prefijo>_AAAAMMDD_HHMMSS.png (o .mp4)"""
+    ext = ".mp4" if kind == "video" else ".png"
     output_dir.mkdir(parents=True, exist_ok=True)
     ts = time.localtime(when if when is not None else time.time())
     prefix = _KIND_PREFIX.get(kind, "Captura")
     base = f"{prefix}_{time.strftime('%Y%m%d_%H%M%S', ts)}"
-    candidate = output_dir / f"{base}.png"
+    candidate = output_dir / f"{base}{ext}"
     counter = 2
     while candidate.exists():
-        candidate = output_dir / f"{base}_{counter}.png"
+        candidate = output_dir / f"{base}_{counter}{ext}"
         counter += 1
     return candidate
