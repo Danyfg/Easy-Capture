@@ -267,7 +267,7 @@ class ToastManager(QObject):
         on_copy: Callable[[], None],
     ) -> None:
         if not outcome.ok:
-            self.show_error(outcome, on_devtools_help=None)
+            self.show_error(outcome)
             return
         extra = ""
         extra_obj = "toastHint"
@@ -276,7 +276,7 @@ class ToastManager(QObject):
             extra_obj = "toastWarn"
         body = f"{outcome.width} × {outcome.height} px  ·  {outcome.filename}"
         if outcome.kind == "browser_page":
-            how = "Modo captura (CDP)" if outcome.method == "cdp" else "Herramientas de desarrollo (F12)"
+            how = "Modo captura (CDP)" if outcome.method == "cdp" else "Desplazamiento automático"
             body += f"  ·  {how}"
         self.toast.set_content(
             f"{outcome.label} capturada",
@@ -292,27 +292,16 @@ class ToastManager(QObject):
         )
         self._popup(5200)
 
-    def show_error(self, outcome, on_devtools_help: Callable[[], None] | None = None) -> None:
-        hint = ""
-        if outcome.hint == "capture_browser":
-            hint = (
-                "Consejo: usa «Abrir modo captura» y abre allí la misma página; "
-                "así se captura entera al instante."
-            )
-        elif outcome.hint:
-            hint = outcome.hint
-        actions: list[tuple[str, str | None, Callable[[], None]]] = []
-        if outcome.hint == "capture_browser" and on_devtools_help is not None:
-            actions.append(("Abrir modo captura", "sparkle", on_devtools_help))
+    def show_error(self, outcome) -> None:
         self.toast.set_content(
             "No se pudo capturar",
             outcome.error or "Ha ocurrido un error inesperado.",
             icon_name="warning",
             icon_color=COLORS["warning"],
-            extra=hint,
+            extra=outcome.hint,
             extra_object="toastHint",
             body_object="toastError",
-            actions=actions,
+            actions=[],
         )
         self._popup(8500)
 

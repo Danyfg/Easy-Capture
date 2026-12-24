@@ -8,14 +8,14 @@ from typing import Callable
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit,
-    QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from .. import browser, config, paths, winapi
+from .. import config, paths, winapi
 from ..hotkeys import parse_hotkey
 from . import dialogs
 from .settings_widgets import HotkeyEdit
-from .widgets import ComboBox, ToggleRow, make_button, make_label, repolish
+from .widgets import ToggleRow, make_button, make_label, repolish
 
 
 class SettingsDialog(QDialog):
@@ -50,7 +50,7 @@ class SettingsDialog(QDialog):
         t.setStyleSheet("font-size: 17pt;")
         hl.addWidget(t)
         subtitle = make_label(
-            "Personaliza dónde se guardan las capturas, los atajos y el navegador de captura.",
+            "Personaliza dónde se guardan las capturas y los atajos de teclado.",
             "appSubtitle", header, wrap=True,
         )
         hl.addWidget(subtitle)
@@ -70,7 +70,6 @@ class SettingsDialog(QDialog):
 
         self._build_capture_group()
         self._build_hotkeys_group()
-        self._build_browser_group()
         self._build_startup_group()
         self.body_layout.addStretch(1)
 
@@ -180,35 +179,6 @@ class SettingsDialog(QDialog):
         self.hotkey_note.hide()
         lay.addWidget(self.hotkey_note)
 
-    def _build_browser_group(self) -> None:
-        frame, lay = self._group(
-            "Navegador en modo captura",
-            "Un navegador aparte (con su propio perfil) que permite capturar la página completa al instante, "
-            "sin tocar el teclado y sin afectar a tu navegador habitual.",
-        )
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(10)
-        grid.addWidget(make_label("Navegador preferido", "fieldLabel"), 0, 0)
-        self.browser_combo = ComboBox()
-        self.browser_combo.setMinimumWidth(260)
-        self.browser_combo.setMaximumWidth(320)
-        grid.addWidget(self.browser_combo, 0, 1, Qt.AlignmentFlag.AlignLeft)
-        grid.addWidget(make_label("Puerto de depuración", "fieldLabel"), 1, 0)
-        self.port_spin = QSpinBox()
-        self.port_spin.setRange(1024, 65535)
-        self.port_spin.setFixedWidth(110)
-        self.port_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        grid.addWidget(self.port_spin, 1, 1, Qt.AlignmentFlag.AlignLeft)
-        grid.setColumnStretch(0, 1)
-        lay.addLayout(grid)
-        note = make_label(
-            "Si el puerto está ocupado, Easy Capture usará otro libre automáticamente.",
-            "groupDesc",
-        )
-        note.setWordWrap(True)
-        lay.addWidget(note)
-
     def _build_startup_group(self) -> None:
         frame, lay = self._group("Inicio")
         self.sw_startup = ToggleRow("Iniciar Easy Capture con Windows", False)
@@ -229,21 +199,6 @@ class SettingsDialog(QDialog):
             edit.set_combo(s.hotkeys.get(action, ""))
         self._hotkeys_enabled_changed(s.hotkeys_enabled)
 
-        self.browser_combo.clear()
-        installed = browser.installed_browsers()
-        self.browser_combo.addItem("Automático (recomendado)", "auto")
-        added = False
-        for key, bt in ((bt.key, bt) for bt in browser.BROWSER_TYPES):
-            if bt.family != "chromium":
-                continue
-            if key in installed or key == s.capture_browser:
-                self.browser_combo.addItem(bt.name, key)
-                added = True
-        if not added:
-            self.browser_combo.addItem("Chrome / Edge / Brave no detectado", "auto")
-        idx = self.browser_combo.findData(s.capture_browser)
-        self.browser_combo.setCurrentIndex(idx if idx >= 0 else 0)
-        self.port_spin.setValue(s.debug_port if 1024 <= s.debug_port <= 65535 else 9222)
         self.sw_startup.setChecked(self._startup_initial)
         self._update_folder_note(self.folder_edit.text())
 
@@ -327,8 +282,6 @@ class SettingsDialog(QDialog):
             show_toast=self.sw_toast.isChecked(),
             hotkeys_enabled=enabled,
             hotkeys=hotkeys,
-            capture_browser=str(self.browser_combo.currentData() or "auto"),
-            debug_port=int(self.port_spin.value()),
         )
         self._startup_error = startup_error
         self.accept()

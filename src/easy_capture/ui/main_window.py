@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMainWindow, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QMainWindow, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .. import config, winapi
 from . import icons
-from .theme import COLORS, hex_to_rgb
+from .theme import hex_to_rgb
 from .widgets import ClickableFrame, ComboBox, HotkeyChip, RecentCard, make_button, make_label, repolish
 
 _DELAYS = [(0, "Sin retardo"), (1, "1 segundo"), (3, "3 segundos"), (5, "5 segundos"), (10, "10 segundos")]
@@ -87,10 +87,9 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.app = app
         self._loading = False
-        self._mode_active = False
         self.setWindowTitle("Easy Capture")
-        self.setMinimumSize(900, 640)
-        self.resize(1040, 830)
+        self.setMinimumSize(900, 560)
+        self.resize(1040, 610)
 
         self.page_scroll = QScrollArea(self)
         self.page_scroll.setObjectName("mainScroll")
@@ -109,7 +108,6 @@ class MainWindow(QMainWindow):
         lay.setSpacing(12)
 
         lay.addLayout(self._build_header())
-        lay.addWidget(self._build_hero())
         lay.addLayout(self._build_cards())
         lay.addWidget(self._build_options())
         lay.addLayout(self._build_recent_header())
@@ -135,7 +133,7 @@ class MainWindow(QMainWindow):
         geo = screen.availableGeometry()
         w = min(self.width(), geo.width() - 60)
         h = min(self.height(), geo.height() - 60)
-        self.resize(max(900, w), max(640, h))
+        self.resize(max(900, w), max(560, h))
         self.move(geo.x() + (geo.width() - self.width()) // 2, geo.y() + (geo.height() - self.height()) // 2)
 
     def _build_header(self) -> QHBoxLayout:
@@ -159,72 +157,6 @@ class MainWindow(QMainWindow):
         row.addWidget(self.btn_settings)
         return row
 
-    def _build_hero(self) -> QFrame:
-        hero = QFrame(self)
-        hero.setObjectName("heroCard")
-        row = QHBoxLayout(hero)
-        row.setContentsMargins(24, 16, 18, 16)
-        row.setSpacing(12)
-
-        left = QVBoxLayout()
-        left.setContentsMargins(0, 0, 0, 0)
-        left.setSpacing(3)
-        left.addWidget(make_label("DESTACADO", "eyebrow", hero))
-        left.addWidget(make_label("Página completa del navegador", "heroTitle", hero))
-        desc = make_label(
-            "Captura toda la página web, aunque tenga que desplazarse, con la sesión de tu navegador.",
-            "heroDesc", hero, wrap=True,
-        )
-        left.addWidget(desc)
-
-        btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(0, 10, 0, 0)
-        btn_row.setSpacing(10)
-        self.btn_page = make_button("Capturar página completa", "primaryBtn", "page", "#FFFFFF", 20, hero)
-        self.btn_page.clicked.connect(lambda: self.app.request_capture("browser_page"))
-        btn_row.addWidget(self.btn_page)
-        self.btn_mode = make_button("Abrir modo captura", "secondaryBtn", "sparkle", "#C9D5FF", 18, hero)
-        self.btn_mode.setToolTip(
-            "Abre un navegador aparte con su propio perfil para capturar páginas completas al instante (CDP)."
-        )
-        self.btn_mode.clicked.connect(self.app.open_capture_browser)
-        btn_row.addWidget(self.btn_mode)
-        self.btn_close_mode = make_button("Cerrar modo captura", "secondaryBtn", "close", "#C9D5FF", 14, hero)
-        self.btn_close_mode.setToolTip("Cerrar el navegador en modo captura")
-        self.btn_close_mode.clicked.connect(self.app.close_capture_browser)
-        self.btn_close_mode.hide()
-        btn_row.addWidget(self.btn_close_mode)
-        btn_row.addSpacing(4)
-        self.hero_chip = HotkeyChip("", hero)
-        self.hero_chip.setToolTip("Atajo global: deja el navegador en primer plano y pulsa esta combinación.")
-        btn_row.addWidget(self.hero_chip)
-        self.hero_chip_caption = make_label("Atajo global", "muted", hero)
-        btn_row.addWidget(self.hero_chip_caption)
-        btn_row.addStretch(1)
-        left.addLayout(btn_row)
-
-        self.mode_box = QFrame(hero)
-        self.mode_box.setObjectName("heroModeBox")
-        ml = QHBoxLayout(self.mode_box)
-        ml.setContentsMargins(12, 7, 12, 7)
-        ml.setSpacing(8)
-        self.mode_state = make_label("", "modeState", self.mode_box, wrap=True)
-        ml.addWidget(self.mode_state, 1)
-        left.addSpacing(6)
-        left.addWidget(self.mode_box)
-        row.addLayout(left, 1)
-
-        art = QLabel(hero)
-        art.setObjectName("heroArt")
-        art.setFixedSize(118, 118)
-        art.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        art.setPixmap(icons.pixmap("globe", "#8CA0FF", 92, 1.15, 2.0))
-        fx = QGraphicsOpacityEffect(art)
-        fx.setOpacity(0.42)
-        art.setGraphicsEffect(fx)
-        row.addWidget(art, 0, Qt.AlignmentFlag.AlignVCenter)
-        return hero
-
     def _build_cards(self) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
@@ -234,6 +166,7 @@ class MainWindow(QMainWindow):
             ("fullscreen", "Pantalla completa", "Todo el escritorio o el monitor actual", "screen", "#6FA8FF"),
             ("region", "Región", "Arrastra para elegir qué capturar", "region", "#3DDC97"),
             ("window", "Ventana activa", "La ventana que tengas en primer plano", "window", "#FFB454"),
+            ("scroll", "Pantalla con scroll", "Captura la web entera de arriba abajo", "page", "#B59BFF"),
         ]
         for kind, title, desc, icon_name, accent in specs:
             card = CaptureCard(kind, title, desc, icon_name, accent, self)
@@ -294,8 +227,15 @@ class MainWindow(QMainWindow):
         s.delay_seconds = int(self.delay_combo.currentData() or 0)
         s.copy_to_clipboard = self.toggle_copy.isChecked()
         s.play_sound = self.toggle_sound.isChecked()
+        self._update_scroll_delay(s.delay_seconds)
         self.app.save_settings()
         self._update_toggle_icons()
+
+    def _update_scroll_delay(self, seconds: int) -> None:
+        delay = max(3, seconds)
+        card = self.cards["scroll"]
+        card.desc_lbl.setText(f"Deja la web delante en {delay} s. El scroll es automático.")
+        card.setToolTip(f"Pulsa y deja el navegador delante en {delay} segundos. Después, no muevas el ratón.")
 
     def _update_toggle_icons(self) -> None:
         self.toggle_copy.setIcon(icons.icon("check", "#C9D5FF" if self.toggle_copy.isChecked() else "#5E6A86", 14, 2.0))
@@ -314,45 +254,12 @@ class MainWindow(QMainWindow):
         self._update_toggle_icons()
         failures = hotkey_failures or {}
         for kind, card in self.cards.items():
-            card.set_hotkey(settings.hotkeys.get(kind, ""), settings.hotkeys_enabled, kind in failures)
-        self.set_hero_hotkey(settings.hotkeys.get("browser_page", ""), settings.hotkeys_enabled, "browser_page" in failures)
+            action = "browser_page" if kind == "scroll" else kind
+            card.set_hotkey(settings.hotkeys.get(action, ""), settings.hotkeys_enabled, action in failures)
+        self._update_scroll_delay(settings.delay_seconds)
         self.btn_folder.setToolTip(f"Abrir {settings.output_dir}")
 
-    def set_hero_hotkey(self, combo: str, enabled: bool, failed: bool = False) -> None:
-        if not enabled:
-            self.hero_chip.setText("Atajos desactivados")
-            self.hero_chip.set_enabled_state(False)
-        elif failed:
-            self.hero_chip.setText("Atajo no disponible")
-            self.hero_chip.set_enabled_state(False)
-        else:
-            self.hero_chip.set_combo(combo)
-            self.hero_chip.set_enabled_state(True)
-
-    def set_mode_state(self, state: dict | None) -> None:
-        self._mode_active = bool(state)
-        if state:
-            name = state.get("name") or "Navegador"
-            port = state.get("port", "")
-            self.mode_state.setText(
-                f"● Modo captura activo: {name} (puerto {port}) · Abre ahí la página y pulsa «Capturar página completa»."
-            )
-            self.mode_state.setProperty("state", "on")
-            self.btn_mode.hide()
-            self.btn_close_mode.show()
-        else:
-            self.mode_state.setText(
-                "○ Modo captura inactivo · Ábrelo para capturar la página al instante en un navegador aparte; "
-                "si no, se abrirán las herramientas de desarrollo (F12) de tu navegador unos segundos."
-            )
-            self.mode_state.setProperty("state", "off")
-            self.btn_mode.show()
-            self.btn_close_mode.hide()
-        repolish(self.mode_state)
-
     def set_capturing(self, busy: bool) -> None:
-        self.btn_page.setEnabled(not busy)
-        self.btn_page.setText("Capturando…" if busy else "Capturar página completa")
         for card in self.cards.values():
             card.setEnabledState(not busy)
         if busy:

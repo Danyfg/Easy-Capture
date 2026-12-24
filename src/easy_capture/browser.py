@@ -88,9 +88,18 @@ def process_exe(pid: int) -> str:
 
 def get_browser_window(hwnd: int, pid: int) -> BrowserWindow | None:
     btype = browser_from_pid(pid)
+    url = ""
     if btype is None:
-        return None
-    return BrowserWindow(hwnd=hwnd, pid=pid, btype=btype, exe=process_exe(pid), title=winapi.get_window_title(hwnd))
+        # Otros navegadores pueden compartir el motor sin compartir el ejecutable.
+        cls = winapi.get_class_name(hwnd)
+        if cls not in ("MozillaWindowClass", "Chrome_WidgetWin_1"):
+            return None
+        url = read_active_url(hwnd)
+        if not url:  # Evitar tratar aplicaciones Electron como navegadores.
+            return None
+        family = "firefox" if cls == "MozillaWindowClass" else "chromium"
+        btype = BrowserType("other", "Navegador", family, ())
+    return BrowserWindow(hwnd, pid, btype, process_exe(pid), winapi.get_window_title(hwnd), url)
 
 
 # --- Lectura de la URL activa ----------------------------------------------
@@ -590,8 +599,7 @@ def capture_browser_page(
     pid: int,
     settings: config.Settings | None = None,
     log=None,
-    allow_devtools: bool = True,
-    on_devtools=None,
+    *, force_scroll: bool = False,
 ) -> tuple[CaptureResult, BrowserWindow]:
     """Captura la página completa de la pestaña activa del navegador indicado.
 
@@ -599,9 +607,7 @@ def capture_browser_page(
       1. Si la ventana pertenece a un navegador con puerto de depuración remota
          (modo captura o lanzado por el usuario con --remote-debugging-port),
          se usa CDP: es instantáneo y no toca el teclado.
-      2. Si es un navegador Chromium normal, se usan las DevTools integradas
-         (captura de tamaño completo) con protección de foco.
-      3. Firefox u otros: error explicativo.
+      2. En el navegador habitual se localiza el documento y se unen las capturas.
     """
     log = log or (lambda *_: None)
     bw = get_browser_window(hwnd, pid)
@@ -610,11 +616,11 @@ def capture_browser_page(
             "La ventana activa no es un navegador compatible.",
             "not_browser",
         )
-    url = read_active_url(hwnd, allow_clipboard_fallback=False)
+    url = bw.url or read_active_url(hwnd, allow_clipboard_fallback=False)
     bw.url = url
     log(f"browser={bw.btype.key} pid={pid} url={url!r}")
 
-    port = _debug_port_for_pid(pid)
+    port = None if force_scroll or bw.btype.family != "chromium" else _debug_port_for_pid(pid)
     if port:
         try:
             result = cdp.capture_full_page(port, url=url, window_title=bw.title)
@@ -624,32 +630,12 @@ def capture_browser_page(
         except CdpError as exc:
             raise BrowserError(str(exc), exc.code) from exc
 
-    if bw.btype.family == "chromium":
-        if not allow_devtools:
-            raise BrowserError("La captura automática de DevTools está desactivada.", "devtools_disabled")
-        from . import devtools_fallback
+    from .scroll_stitch import ScrollStitchError, capture_full_page_scroll
 
-        watch = browser_download_dirs(bw.btype, pid)
-        log(f"using DevTools fallback, watch={watch}")
-        if on_devtools is not None:
-            try:
-                on_devtools()
-            except Exception:
-                pass
-        try:
-            result = devtools_fallback.capture_full_page_devtools(
-                hwnd=hwnd, pid=pid, watch_dirs=watch, window_title=bw.title, log=log
-            )
-            if not result.title:
-                # Las DevTools no exponen el título de la página: se deduce del título de la ventana
-                result.title = clean_window_title(bw.title, bw.btype)
-            return result, bw
-        except CdpError as exc:
-            raise BrowserError(str(exc), exc.code) from exc
-
-    raise BrowserError(
-        f"{bw.btype.name} no permite capturar la página completa automáticamente. "
-        "Abre la página en el navegador en modo captura (Chrome, Edge o Brave) para capturarla entera.",
-        "firefox_unsupported",
-        hint="capture_browser",
-    )
+    try:
+        result = capture_full_page_scroll(hwnd, pid, log=log)
+    except ScrollStitchError as exc:
+        raise BrowserError(str(exc), exc.code) from exc
+    result.title = clean_window_title(bw.title, bw.btype)
+    result.url = url
+    return result, bw

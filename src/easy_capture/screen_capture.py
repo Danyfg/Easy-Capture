@@ -85,6 +85,13 @@ class DesktopShot:
 def capture_desktop() -> DesktopShot:
     """Captura todo el escritorio virtual (todos los monitores) con BitBlt."""
     vx, vy, vw, vh = winapi.virtual_screen_rect()
+    image = capture_region(vx, vy, vx + vw, vy + vh)
+    return DesktopShot(image=image, left=vx, top=vy, width=vw, height=vh)
+
+
+def capture_region(l: int, t: int, r: int, b: int) -> Image.Image:
+    """Captura un rectángulo de la pantalla (coordenadas físicas) con BitBlt."""
+    w, h = max(1, int(r - l)), max(1, int(b - t))
     hdc_screen = user32.GetDC(None)
     if not hdc_screen:
         raise OSError("No se pudo obtener el contexto de pantalla")
@@ -95,8 +102,8 @@ def capture_desktop() -> DesktopShot:
         hdc_mem = gdi32.CreateCompatibleDC(hdc_screen)
         bmi = _BITMAPINFO()
         bmi.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
-        bmi.bmiHeader.biWidth = vw
-        bmi.bmiHeader.biHeight = -vh  # negativo = filas de arriba a abajo
+        bmi.bmiHeader.biWidth = w
+        bmi.bmiHeader.biHeight = -h  # negativo = filas de arriba a abajo
         bmi.bmiHeader.biPlanes = 1
         bmi.bmiHeader.biBitCount = 32
         bmi.bmiHeader.biCompression = BI_RGB
@@ -105,15 +112,14 @@ def capture_desktop() -> DesktopShot:
         if not hbmp or not bits.value:
             raise OSError("No se pudo crear el mapa de bits de captura")
         old = gdi32.SelectObject(hdc_mem, hbmp)
-        ok = gdi32.BitBlt(hdc_mem, 0, 0, vw, vh, hdc_screen, vx, vy, SRCCOPY | CAPTUREBLT)
+        ok = gdi32.BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, int(l), int(t), SRCCOPY | CAPTUREBLT)
         if not ok:
-            ok = gdi32.BitBlt(hdc_mem, 0, 0, vw, vh, hdc_screen, vx, vy, SRCCOPY)
+            ok = gdi32.BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, int(l), int(t), SRCCOPY)
         gdi32.GdiFlush()
         if not ok:
             raise OSError("BitBlt falló al capturar la pantalla")
-        buf = (ctypes.c_ubyte * (vw * vh * 4)).from_address(bits.value)
-        image = Image.frombuffer("RGB", (vw, vh), bytes(buf), "raw", "BGRX", 0, 1).copy()
-        return DesktopShot(image=image, left=vx, top=vy, width=vw, height=vh)
+        buf = (ctypes.c_ubyte * (w * h * 4)).from_address(bits.value)
+        return Image.frombuffer("RGB", (w, h), bytes(buf), "raw", "BGRX", 0, 1).copy()
     finally:
         if old and hdc_mem:
             gdi32.SelectObject(hdc_mem, old)

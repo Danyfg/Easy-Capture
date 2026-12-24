@@ -59,24 +59,6 @@ QLabel#eyebrow {
     color: #9FB4FF; font-size: 8.5pt; font-weight: 700; letter-spacing: 1.5px;
 }
 
-/* --- Tarjeta destacada ------------------------------------------------ */
-QFrame#heroCard {
-    border-radius: 18px;
-    border: 1px solid #33406B;
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 #1B2444, stop:0.55 #1A1F3A, stop:1 #241C46);
-}
-QLabel#heroTitle { font-size: 17pt; font-weight: 700; color: #F7F8FE; }
-QLabel#heroDesc { color: #AEB9D6; font-size: 10pt; }
-QLabel#heroArt { background: transparent; }
-QFrame#heroModeBox {
-    background-color: rgba(13, 17, 32, 150);
-    border: 1px solid rgba(93, 124, 255, 70);
-    border-radius: 12px;
-}
-QLabel#modeState { color: #C7D1EA; font-size: 9.5pt; }
-QLabel#modeState[state="on"] { color: $success; font-weight: 600; }
-
 /* --- Botones ---------------------------------------------------------- */
 QPushButton { border: none; }
 QPushButton#primaryBtn {
@@ -195,6 +177,16 @@ QComboBox QAbstractItemView {
     outline: 0;
 }
 QComboBox QAbstractItemView::item { padding: 6px 10px; border-radius: 6px; min-height: 22px; }
+QListView#delayOptions {
+    background-color: $surface2; border: 1px solid $border_hi; border-radius: 0;
+    padding: 4px; outline: 0;
+}
+QListView#delayOptions::item {
+    background-color: $surface2; color: $text; height: 32px; padding: 0 10px;
+}
+QListView#delayOptions::item:hover, QListView#delayOptions::item:selected {
+    background-color: #304474; color: white;
+}
 QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }
 
 /* --- Varios ------------------------------------------------------------ */

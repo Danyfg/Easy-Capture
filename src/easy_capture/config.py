@@ -23,7 +23,7 @@ DEFAULT_HOTKEYS = {
 }
 
 HOTKEY_LABELS = {
-    "browser_page": "Página completa del navegador",
+    "browser_page": "Pantalla con scroll",
     "region": "Capturar región",
     "fullscreen": "Capturar pantalla completa",
     "window": "Capturar ventana activa",
@@ -155,7 +155,7 @@ KIND_LABELS = {
     "fullscreen": "Pantalla completa",
     "region": "Región",
     "window": "Ventana",
-    "browser_page": "Página completa",
+    "browser_page": "Pantalla con scroll",
 }
 
 _KIND_PREFIX = {

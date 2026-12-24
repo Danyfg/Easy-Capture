@@ -23,6 +23,8 @@ KEYEVENTF_SCANCODE = 0x0008
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
 MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_WHEEL = 0x0800
+WHEEL_DELTA = 120
 
 VK = {
     "ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B,
@@ -131,6 +133,33 @@ def type_text(text: str, guard: Guard = None, delay: float = 0.035) -> None:
         if not _send(events):
             raise OSError("SendInput no pudo enviar el texto")
         time.sleep(delay)
+
+
+def set_cursor_pos(x: int, y: int) -> None:
+    """Mueve el cursor a coordenadas físicas de pantalla."""
+    user32.SetCursorPos(int(x), int(y))
+
+
+def scroll_wheel(notches: int, guard: Guard = None, pause: float = 0.03) -> None:
+    """Gira la rueda del ratón en la posición actual del cursor.
+
+    `notches` > 0 gira hacia arriba (alejarse del usuario); negativo, hacia abajo
+    (desplazar la página hacia el final). Se envía una muesca cada vez y se
+    comprueba el guard antes de cada envío.
+    """
+    n = int(notches)
+    if n == 0:
+        return
+    delta = (WHEEL_DELTA if n > 0 else -WHEEL_DELTA) & 0xFFFFFFFF
+    inp = _INPUT()
+    inp.type = INPUT_MOUSE
+    inp.u.mi = _MOUSEINPUT(0, 0, delta, MOUSEEVENTF_WHEEL, 0, 0)
+    for _ in range(abs(n)):
+        if guard is not None and not guard():
+            raise InputAborted()
+        if not _send([inp]):
+            raise OSError("SendInput no pudo enviar la rueda del ratón")
+        time.sleep(pause)
 
 
 def click_at(x: int, y: int, guard: Guard = None) -> None:

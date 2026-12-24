@@ -49,6 +49,9 @@ def _draw(name: str, p: QPainter) -> None:
         p.drawPath(_poly([(3, 7.5), (16.5, 7.5), (16.5, 21)]))
         p.drawPath(_poly([(12, 11), (12, 13)]))
         p.drawPath(_poly([(11, 12), (13, 12)]))
+    elif name == "crop":
+        p.drawPath(_poly([(7.5, 3), (7.5, 16.5), (21, 16.5)]))
+        p.drawPath(_poly([(3, 7.5), (16.5, 7.5), (16.5, 21)]))
     elif name == "window":
         p.drawPath(_rr(3, 4.5, 18, 15, 2.2))
         p.drawPath(_poly([(3, 9.2), (21, 9.2)]))
@@ -202,6 +205,32 @@ def _draw(name: str, p: QPainter) -> None:
     elif name == "pen":
         p.drawPath(_poly([(4, 20), (4.8, 16), (16.5, 4.3), (19.7, 7.5), (8, 19.2)], close=True))
         p.drawPath(_poly([(14.5, 6.3), (17.7, 9.5)]))
+    elif name == "marker":
+        p.drawPath(_poly([(8.5, 12.5), (15.5, 3.5), (20.5, 7.5), (13.5, 16.5)], close=True))
+        p.drawPath(_poly([(8.5, 12.5), (7.8, 16.6), (9.8, 18.2), (13.5, 16.5)]))
+        p.drawPath(_poly([(3.5, 21), (14, 21)]))
+    elif name == "eraser":
+        p.drawPath(_poly([(3.8, 14), (13.5, 4.3), (20, 10.8), (11, 19.8), (9.2, 19.8)], close=True))
+        p.drawPath(_poly([(8.6, 9.2), (15.1, 15.7)]))
+        p.drawPath(_poly([(11, 19.8), (20.5, 19.8)]))
+    elif name == "cursor":
+        p.drawPath(_poly([(6, 3.5), (18.5, 12.2), (12.6, 13.2), (9.4, 18.8)], close=True))
+        p.drawPath(_poly([(12.6, 13.2), (16, 20)]))
+    elif name == "pixelate":
+        p.drawPath(_rr(3.5, 3.5, 17, 17, 1.5))
+        col = p.pen().color()
+        for cx, cy in ((3.5, 3.5), (14.9, 3.5), (9.2, 9.2), (3.5, 14.9), (14.9, 14.9)):
+            p.fillRect(QRectF(cx, cy, 5.6, 5.6), col)
+    elif name == "redact":
+        path = _rr(3, 7, 18, 10, 1.5)
+        p.fillPath(path, p.pen().color())
+        p.drawPath(path)
+    elif name == "redo":
+        p.save()
+        p.translate(24, 0)
+        p.scale(-1, 1)
+        _draw("undo", p)
+        p.restore()
     elif name == "undo":
         p.drawPath(_poly([(4.5, 10.5), (14.5, 10.5)]))
         q = QPainterPath()

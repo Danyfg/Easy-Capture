@@ -199,12 +199,9 @@ def capture_browser_page(
     own_pids: set[int],
     exclude_hwnds: set[int] | None = None,
     log=None,
-    on_devtools=None,
+    *, force_scroll: bool = False,
 ) -> CaptureOutcome:
     """Captura la página completa del navegador que está en primer plano.
-
-    `on_devtools` (opcional) se llama si la captura va a usar las DevTools del
-    navegador en lugar del modo captura (CDP), para poder avisar al usuario.
     """
     t0 = time.perf_counter()
     target = resolve_active_target(own_pids, exclude_hwnds)
@@ -219,7 +216,12 @@ def capture_browser_page(
         return out
     hwnd, pid = target
     try:
-        result, bw = browser.capture_browser_page(hwnd, pid, settings, log=log, on_devtools=on_devtools)
+        import pythoncom
+        pythoncom.CoInitialize()
+        try:
+            result, bw = browser.capture_browser_page(hwnd, pid, settings, log=log, force_scroll=force_scroll)
+        finally:
+            pythoncom.CoUninitialize()
     except BrowserError as exc:
         log and log(f"browser error: {exc.code}: {exc}")
         out = _fail("browser_page", str(exc), exc.code, hint=exc.hint)
@@ -240,7 +242,7 @@ def capture_browser_page(
         log=log,
     )
     if result.truncated:
-        out.warning = "La página era tan grande que la captura se limitó a 16000 px."
+        out.warning = "Captura parcial. Se alcanzó el límite de altura o de desplazamientos."
     out.elapsed = time.perf_counter() - t0
     return out
 
@@ -254,7 +256,6 @@ def capture_from_request(
     shot: DesktopShot | None = None,
     exclude_hwnds: set[int] | None = None,
     log=None,
-    on_devtools=None,
 ) -> CaptureOutcome:
     """Punto de entrada único para el controlador de la interfaz."""
     if kind == "fullscreen":
@@ -265,12 +266,23 @@ def capture_from_request(
         return capture_region(settings, region, shot)
     if kind == "window":
         return capture_active_window(settings, own_pids, exclude_hwnds, log=log)
-    if kind == "browser_page":
-        return capture_browser_page(settings, own_pids, exclude_hwnds, log=log, on_devtools=on_devtools)
+    if kind in ("browser_page", "scroll"):
+        return capture_browser_page(settings, own_pids, exclude_hwnds, log=log, force_scroll=kind == "scroll")
     return _fail(kind, f"Tipo de captura desconocido: {kind}", "bad_kind")
 
 
 # --- Historial --------------------------------------------------------------
+def update_capture_size(path: str, width: int, height: int) -> None:
+    """Actualiza en el historial las dimensiones de una captura editada."""
+    key = os.path.normcase(os.path.normpath(path))
+    items = config.load_history()
+    for entry in items:
+        if os.path.normcase(os.path.normpath(entry["path"])) == key:
+            entry["width"], entry["height"] = width, height
+            config.save_history(items)
+            return
+
+
 def remove_capture(path: str, delete_file: bool = True) -> list[dict]:
     """Elimina una captura del historial y, si se pide, del disco."""
     items = [e for e in config.load_history() if e.get("path") != path]

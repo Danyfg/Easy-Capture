@@ -61,7 +61,6 @@ def _server_name() -> str:
 class EasyCaptureApp(QObject):
     capture_finished = Signal(object)
     mode_launched = Signal(object, str, str)
-    devtools_fallback_started = Signal()
 
     def __init__(self, qapp: QApplication, minimized: bool = False, capture_on_start: str = ""):
         super().__init__()
@@ -112,7 +111,6 @@ class EasyCaptureApp(QObject):
         self.hotkeys.activated.connect(self._on_hotkey)
         self.capture_finished.connect(self._on_capture_finished)
         self.mode_launched.connect(self._on_mode_launched)
-        self.devtools_fallback_started.connect(self._on_devtools_fallback_started)
 
         self.register_hotkeys(update_ui=False)
         self.window.refresh(self.settings, self.hotkey_failures)
@@ -131,16 +129,16 @@ class EasyCaptureApp(QObject):
         act_open.triggered.connect(self.show_window)
         menu.addSeparator()
         for kind, label, icon_name in (
-            ("browser_page", "Capturar página completa", "page"),
             ("region", "Capturar región", "region"),
             ("fullscreen", "Capturar pantalla completa", "screen"),
             ("window", "Capturar ventana activa", "window"),
+            ("scroll", "Pantalla con scroll", "page"),
         ):
             act = menu.addAction(ui_icons.icon(icon_name, "#DCE3F5", 16), label)
             act.triggered.connect(lambda _=False, k=kind: self.request_capture(k))
         menu.addSeparator()
         self._tray_mode_action = menu.addAction(ui_icons.icon("sparkle", "#C9D5FF", 16), "Abrir modo captura")
-        self._tray_mode_action.triggered.connect(self.open_capture_browser)
+        self._tray_mode_action.triggered.connect(self._toggle_capture_browser)
         act_folder = menu.addAction(ui_icons.icon("folder", "#DCE3F5", 16), "Abrir carpeta de capturas")
         act_folder.triggered.connect(self.open_folder)
         act_settings = menu.addAction(ui_icons.icon("settings", "#DCE3F5", 16), "Ajustes…")
@@ -252,11 +250,16 @@ class EasyCaptureApp(QObject):
         self.window.set_status("Ajustes guardados.", "ok")
 
     # --- navegador en modo captura -------------------------------------------------
+    def _toggle_capture_browser(self) -> None:
+        if browser.get_capture_browser_state():
+            self.close_capture_browser()
+        else:
+            self.open_capture_browser()
+
     def _refresh_mode_state(self) -> None:
         state = browser.get_capture_browser_state()
-        self.window.set_mode_state(state)
         if self._tray_mode_action is not None:
-            self._tray_mode_action.setText("Abrir otra pestaña en modo captura" if state else "Abrir modo captura")
+            self._tray_mode_action.setText("Cerrar modo captura" if state else "Abrir modo captura")
 
     def _poll_mode_state(self) -> None:
         if self.window.isVisible():
@@ -278,7 +281,7 @@ class EasyCaptureApp(QObject):
             state, msg, err = None, "", ""
             try:
                 state, msg = browser.launch_capture_browser(
-                    "", preferred=settings_snapshot.capture_browser, base_port=settings_snapshot.debug_port
+                    "", preferred="auto", base_port=settings_snapshot.debug_port
                 )
             except browser.BrowserError as exc:
                 err = str(exc)
@@ -302,7 +305,7 @@ class EasyCaptureApp(QObject):
             self.toasts.show_info(
                 "Modo captura listo",
                 f"{state.get('name', 'Navegador')} abierto (puerto {state.get('port', '')}). "
-                "Navega a la página y pulsa «Capturar página completa»: la captura será instantánea.",
+                "Abre la web y usa el atajo de «Pantalla con scroll».",
                 timeout_ms=4500, icon_name="sparkle",
             )
 
@@ -315,7 +318,7 @@ class EasyCaptureApp(QObject):
 
     # --- capturas ---------------------------------------------------------------------
     def request_capture(self, kind: str) -> None:
-        if kind not in CAPTURE_KINDS:
+        if kind not in CAPTURE_KINDS and kind != "scroll":
             return
         if self._busy or self.region_selector.active or self._countdown_timer.isActive() or self._pending_kind:
             return
@@ -325,6 +328,8 @@ class EasyCaptureApp(QObject):
             self.window.hide()
         self.toasts.dismiss()
         delay = int(self.settings.delay_seconds or 0)
+        if kind == "scroll":
+            delay = max(3, delay)
         if delay > 0:
             self._pending_kind = kind
             self._countdown_left = delay
@@ -342,7 +347,9 @@ class EasyCaptureApp(QObject):
     def _show_countdown(self) -> None:
         self.toasts.show_info(
             f"Capturando en {self._countdown_left} s…",
-            "Coloca la pantalla como quieras: la captura se hará automáticamente.",
+            ("Deja la web delante y suelta el ratón. La página se desplazará sola."
+             if self._pending_kind == "scroll" else
+             "Coloca la pantalla como quieras: la captura se hará automáticamente."),
             timeout_ms=1500, icon_name="camera", animate=False,
         )
 
@@ -391,7 +398,6 @@ class EasyCaptureApp(QObject):
                 outcome = capture_service.capture_from_request(
                     kind, settings_snapshot, own_pids,
                     region=extra.get("region"), shot=extra.get("shot"), log=_log,
-                    on_devtools=lambda: self.devtools_fallback_started.emit(),
                 )
             except Exception as exc:  # pragma: no cover
                 _log("worker unexpected error", repr(exc))
@@ -439,19 +445,8 @@ class EasyCaptureApp(QObject):
         else:
             _log("capture failed", outcome.code, outcome.error)
             self.window.set_status(outcome.error, "error")
-            self.toasts.show_error(outcome, on_devtools_help=self.open_capture_browser)
+            self.toasts.show_error(outcome)
         self._restore_main()
-
-    def _on_devtools_fallback_started(self) -> None:
-        """La página se está capturando con las DevTools del navegador del usuario."""
-        _log("devtools fallback started")
-        if self.settings.show_toast:
-            self.toasts.show_info(
-                "Capturando página completa…",
-                "Se abrirán las herramientas de desarrollo (F12) de tu navegador unos segundos. "
-                "No cambies de ventana hasta que termine.",
-                timeout_ms=12000, icon_name="camera", animate=False,
-            )
 
     # --- capturas: abrir, copiar, eliminar, carpeta -----------------------------------
     def open_editor(self, path: str) -> None:

@@ -7,7 +7,7 @@ import time
 from PySide6.QtCore import Property, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QImageReader, QLinearGradient, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractButton, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QAbstractButton, QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QListView, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from . import icons
@@ -215,6 +215,24 @@ class ComboBox(QComboBox):
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMaxVisibleItems(12)
+        view = QListView(self)
+        view.setObjectName("delayOptions")
+        view.setUniformItemSizes(True)
+        view.setMouseTracking(True)
+        view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setView(view)
+
+    def showPopup(self) -> None:  # noqa: N802
+        # Evitar que Windows anime una copia del menú mientras Qt lo repinta.
+        effect = Qt.UIEffect.UI_AnimateCombo
+        animated = QApplication.isEffectEnabled(effect)
+        try:
+            if animated:
+                QApplication.setEffectEnabled(effect, False)
+            super().showPopup()
+        finally:
+            if animated:
+                QApplication.setEffectEnabled(effect, True)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
