@@ -51,6 +51,10 @@ class Settings:
     debug_port: int = 9222
     confirm_delete: bool = True
     show_toast: bool = True
+    include_cursor: bool = False  # que salga el puntero del ratón
+    region_adjust: bool = True  # retocar la zona antes de guardar; si no, se captura al soltar
+    region_loupe: bool = True
+    last_region: list[int] | None = None  # izquierda, arriba, derecha, abajo; se repite con R
     export_dir: str = ""  # última carpeta de «Exportar»; vacío = carpeta de capturas
     video_area: str = "fullscreen"  # fullscreen | region
     video_system_audio: bool = True
@@ -62,6 +66,9 @@ class Settings:
     hide_words: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        last = self.last_region
+        if not (isinstance(last, (list, tuple)) and len(last) == 4 and all(isinstance(v, int) for v in last)):
+            self.last_region = None
         if not self.output_dir:
             self.output_dir = str(paths.default_output_dir())
         merged = dict(DEFAULT_HOTKEYS)
@@ -174,6 +181,7 @@ KIND_LABELS = {
     "browser_page": "Pantalla con scroll",
     "document": "Pantalla con scroll",
     "joined": "Capturas unidas",
+    "opened": "Imagen abierta",
     "video": "Vídeo",
 }
 
@@ -185,6 +193,7 @@ _KIND_PREFIX = {
     "browser_page": "Pagina_web",
     "document": "Documento",
     "joined": "Union",
+    "opened": "Imagen",
     "video": "Video",
 }
 

@@ -13,16 +13,18 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QImage, QKeySequence
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QDialog, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QSystemTrayIcon
 
-from . import APP_ID, APP_NAME, __version__, browser, capture_service, config, edits, paths, sound, winapi
+from . import APP_ID, APP_NAME, __version__, browser, capture_service, config, edits, framing, paths, sound, winapi
 from .capture_service import CaptureOutcome
 from .hotkeys import HotkeyManager
 from .ui import dialogs
 from .ui import icons as ui_icons
 from .ui import theme
 from .ui.color_picker import ColorOverlay, color_texts
-from .ui.editor import EditorWindow, _send_to_recycle_bin, qimage_to_pil
+from .ui.editor import (
+    PICTURE_FILTER, EditorWindow, _send_to_recycle_bin, load_qimage, picture_from_mime, qimage_to_pil,
+)
 from .ui.join_dialog import JoinDialog
 from .ui.main_window import MainWindow
 from .ui.exporting import ExportManager
@@ -171,6 +173,11 @@ class EasyCaptureApp(QObject):
         self._tray_video_action.triggered.connect(self.toggle_recording)
         act_color = menu.addAction(ui_icons.icon("dropper", "#DCE3F5", 16), "Cuentagotas")
         act_color.triggered.connect(lambda: self.request_capture("color"))
+        menu.addSeparator()
+        act_image = menu.addAction(ui_icons.icon("image", "#DCE3F5", 16), "Abrir una imagen…")
+        act_image.triggered.connect(self.open_image)
+        act_paste = menu.addAction(ui_icons.icon("copy", "#DCE3F5", 16), "Editar la imagen copiada")
+        act_paste.triggered.connect(self.open_clipboard_image)
         menu.addSeparator()
         self._tray_mode_action = menu.addAction(ui_icons.icon("sparkle", "#C9D5FF", 16), "Abrir modo captura")
         self._tray_mode_action.triggered.connect(self._toggle_capture_browser)
@@ -441,11 +448,23 @@ class EasyCaptureApp(QObject):
                 self._on_region_cancelled()
                 return
             shot, rect, points = result
+            if not points:
+                self._remember_region(rect)
             self._set_busy(True)
             # En la propia selección se puede cambiar entre rectángulo y forma libre
-            self._run_worker("freeform" if points else "region", {"shot": shot, "region": rect, "points": points})
+            self._run_worker("freeform" if points else "region", {"shot": shot, "region": rect, "points": points,
+                                                                "action": self.region_selector.action})
 
-        self.region_selector.start(done, freeform=freeform)
+        self.region_selector.start(done, freeform=freeform, adjust=self.settings.region_adjust,
+                                   loupe=self.settings.region_loupe, cursor=self.settings.include_cursor,
+                                   last=self._last_region())
+
+    def _last_region(self) -> tuple[int, int, int, int] | None:
+        return tuple(self.settings.last_region) if self.settings.last_region else None
+
+    def _remember_region(self, rect) -> None:
+        self.settings.last_region = [int(v) for v in rect]
+        self.save_settings()
 
     def _pick_color(self) -> None:
         def done(result) -> None:
@@ -478,7 +497,8 @@ class EasyCaptureApp(QObject):
             try:
                 outcome = capture_service.capture_from_request(
                     kind, settings_snapshot, own_pids,
-                    region=extra.get("region"), points=extra.get("points"), shot=extra.get("shot"), log=_log,
+                    region=extra.get("region"), points=extra.get("points"), shot=extra.get("shot"),
+                    action=extra.get("action", "save"), log=_log,
                 )
             except Exception as exc:  # pragma: no cover
                 _log("worker unexpected error", repr(exc))
@@ -506,7 +526,15 @@ class EasyCaptureApp(QObject):
         self._set_busy(False)
         self.pins.set_visible(True)
         self._main_was_visible_backup = self._main_was_visible
-        if outcome.ok:
+        if outcome.ok and outcome.action == "copy":
+            if self.settings.play_sound:
+                sound.play_capture_sound(True)
+            note = " ".join(filter(None, (outcome.warning, outcome.hint)))
+            self.window.set_status(" · ".join(filter(None, ("Captura copiada al portapapeles, sin guardar", note))), "ok")
+            if self.settings.show_toast or outcome.warning:
+                self.toasts.show_info("Copiada al portapapeles", note or "Pégala con Ctrl+V. No se ha guardado archivo.",
+                                      timeout_ms=5000 if note else 2500, icon_name="copy")
+        elif outcome.ok:
             _log("capture ok", outcome.path)
             if self.settings.play_sound and outcome.kind != "joined":
                 sound.play_capture_sound(True)
@@ -517,7 +545,7 @@ class EasyCaptureApp(QObject):
                 bits.append("copiadas al portapapeles" if outcome.kind == "joined" else "copiada al portapapeles")
             bits += filter(None, (outcome.warning, outcome.hint))
             self.window.set_status(" · ".join(bits), "ok")
-            if self.settings.show_toast:
+            if self.settings.show_toast and outcome.action != "edit":
                 self.toasts.show_capture(
                     outcome,
                     on_open=lambda p=outcome.path: self.open_editor(p),
@@ -530,6 +558,8 @@ class EasyCaptureApp(QObject):
             self.window.set_status(outcome.error, "error")
             self.toasts.show_error(outcome)
         self._restore_main()
+        if outcome.ok and outcome.action == "edit":
+            self.open_editor(outcome.path)  # después, para que quede delante
 
     # --- vídeo ------------------------------------------------------------------------
     def _stop_hint(self) -> str:
@@ -569,10 +599,12 @@ class EasyCaptureApp(QObject):
                 self._restore_main()
                 self.window.set_status("Grabación cancelada.", "")
             else:
+                self._remember_region(result[1])
                 begin(result[1])
 
         if self.settings.video_area == "region":
-            self.region_selector.start(chosen, shapes=False)
+            self.region_selector.start(chosen, shapes=False, adjust=self.settings.region_adjust,
+                                       loupe=self.settings.region_loupe, last=self._last_region())
         else:
             begin(winapi.monitor_at_point(*winapi.get_cursor_pos()).rect)
 
@@ -670,6 +702,45 @@ class EasyCaptureApp(QObject):
         editor.show()
         editor.raise_()
         editor.activateWindow()
+
+    def open_image(self) -> None:
+        """Elige una imagen cualquiera del equipo y la abre en el editor."""
+        path, _filter = QFileDialog.getOpenFileName(
+            self.window if self.window.isVisible() else None, "Abrir una imagen",
+            os.path.expanduser("~\\Pictures"), PICTURE_FILTER)
+        if path:
+            self.open_image_file(path)
+
+    def open_image_file(self, path: str) -> None:
+        path = os.path.normpath(path)
+        if any(os.path.normcase(os.path.normpath(e["path"])) == os.path.normcase(path) for e in config.load_history()):
+            self.open_editor(path)  # ya es una captura: se sigue con ella
+            return
+        try:
+            image = load_qimage(path)
+        except OSError:
+            image = QImage()
+        self._open_picture(image, os.path.basename(path), f"No se pudo abrir «{os.path.basename(path)}» como imagen.")
+
+    def open_clipboard_image(self) -> None:
+        image = picture_from_mime(self.qapp.clipboard().mimeData())
+        self._open_picture(framing.flatten(image) if image is not None else QImage(), "",
+                           "No hay ninguna imagen en el portapapeles.")
+
+    def _open_picture(self, image: QImage, title: str, problem: str) -> None:
+        """Se trabaja sobre una copia en la carpeta de capturas: el original no se toca."""
+        if image.isNull():
+            outcome = CaptureOutcome(ok=False, kind="opened", label="Abrir imagen", error=problem, code="bad_image")
+        else:
+            outcome = capture_service.open_image(qimage_to_pil(image), title, self.settings, _log)
+        if not outcome.ok:
+            self.window.set_status(outcome.error, "error")
+            self.toasts.show_error(outcome)
+            return
+        self.window.set_recent(config.load_history())
+        self.window.set_status(" ".join(filter(None, (
+            f"Abierta una copia: {outcome.filename}. La imagen original no cambia.", outcome.warning))), "ok")
+        self.open_editor(outcome.path)
 
     def _forget_editor(self, path: str) -> None:
         self._editors.pop(path, None)

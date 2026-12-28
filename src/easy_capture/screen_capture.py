@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from . import winapi
+from . import hdr, winapi
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
@@ -58,6 +58,34 @@ gdi32.BitBlt.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctype
 gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
 gdi32.DeleteDC.argtypes = [wt.HDC]
 gdi32.GdiFlush.restype = wt.BOOL
+user32.GetCursorInfo.argtypes = [ctypes.c_void_p]
+user32.GetIconInfo.argtypes = [wt.HANDLE, ctypes.c_void_p]
+user32.DrawIconEx.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, wt.HANDLE, ctypes.c_int, ctypes.c_int,
+                              wt.UINT, wt.HANDLE, wt.UINT]
+
+
+class _CURSORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("flags", wt.DWORD), ("hCursor", wt.HANDLE), ("pt", wt.POINT)]
+
+
+class _ICONINFO(ctypes.Structure):
+    _fields_ = [("fIcon", wt.BOOL), ("xHotspot", wt.DWORD), ("yHotspot", wt.DWORD),
+                ("hbmMask", wt.HBITMAP), ("hbmColor", wt.HBITMAP)]
+
+
+def draw_cursor(hdc: int, left: int, top: int) -> None:
+    """Dibuja el puntero en un mapa de bits cuya esquina es (left, top) en la pantalla."""
+    info = _CURSORINFO(cbSize=ctypes.sizeof(_CURSORINFO))
+    if not user32.GetCursorInfo(ctypes.byref(info)) or not info.flags & 1:
+        return
+    icon = _ICONINFO()
+    if not user32.GetIconInfo(info.hCursor, ctypes.byref(icon)):
+        return
+    user32.DrawIconEx(hdc, info.pt.x - left - icon.xHotspot, info.pt.y - top - icon.yHotspot,
+                      info.hCursor, 0, 0, 0, None, 3)
+    for bitmap in (icon.hbmMask, icon.hbmColor):
+        if bitmap:
+            gdi32.DeleteObject(bitmap)
 
 
 @dataclass
@@ -82,15 +110,18 @@ class DesktopShot:
         return self.image.crop((x1, y1, x2, y2))
 
 
-def capture_desktop() -> DesktopShot:
-    """Captura todo el escritorio virtual (todos los monitores) con BitBlt."""
+def capture_desktop(*, cursor: bool = False) -> DesktopShot:
+    """Captura todo el escritorio virtual (todos los monitores), con o sin el puntero del ratón."""
     vx, vy, vw, vh = winapi.virtual_screen_rect()
-    image = capture_region(vx, vy, vx + vw, vy + vh)
+    image = capture_region(vx, vy, vx + vw, vy + vh, cursor=cursor, patches=hdr.grab_monitors())
     return DesktopShot(image=image, left=vx, top=vy, width=vw, height=vh)
 
 
-def capture_region(l: int, t: int, r: int, b: int) -> Image.Image:
-    """Captura un rectángulo de la pantalla (coordenadas físicas) con BitBlt."""
+def capture_region(l: int, t: int, r: int, b: int, *, cursor: bool = False,
+                   patches: list[tuple[tuple[int, int, int, int], Image.Image]] = ()) -> Image.Image:
+    """Captura un rectángulo de la pantalla (coordenadas físicas) con BitBlt.
+
+    `patches`: imágenes que sustituyen a lo leído en su sitio (monitores HDR)."""
     w, h = max(1, int(r - l)), max(1, int(b - t))
     hdc_screen = user32.GetDC(None)
     if not hdc_screen:
@@ -115,6 +146,17 @@ def capture_region(l: int, t: int, r: int, b: int) -> Image.Image:
         ok = gdi32.BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, int(l), int(t), SRCCOPY | CAPTUREBLT)
         if not ok:
             ok = gdi32.BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, int(l), int(t), SRCCOPY)
+        for (left, top, right, bottom), patch in patches if ok else ():
+            x1, y1, x2, y2 = max(left, l), max(top, t), min(right, l + w), min(bottom, t + h)
+            if x2 <= x1 or y2 <= y1:
+                continue
+            gdi32.GdiFlush()
+            data = patch.crop((x1 - left, y1 - top, x2 - left, y2 - top)).convert("RGB").tobytes("raw", "BGRX")
+            row = (x2 - x1) * 4
+            for y in range(y2 - y1):
+                ctypes.memmove(bits.value + ((y1 - t + y) * w + x1 - l) * 4, data[y * row:(y + 1) * row], row)
+        if ok and cursor:
+            draw_cursor(hdc_mem, int(l), int(t))
         gdi32.GdiFlush()
         if not ok:
             raise OSError("BitBlt falló al capturar la pantalla")

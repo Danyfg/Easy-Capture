@@ -155,15 +155,6 @@ class DuplicationSource:
         gc.collect()
 
 
-class _CURSORINFO(ctypes.Structure):
-    _fields_ = [("cbSize", wt.DWORD), ("flags", wt.DWORD), ("hCursor", wt.HANDLE), ("pt", wt.POINT)]
-
-
-class _ICONINFO(ctypes.Structure):
-    _fields_ = [("fIcon", wt.BOOL), ("xHotspot", wt.DWORD), ("yHotspot", wt.DWORD),
-                ("hbmMask", wt.HBITMAP), ("hbmColor", wt.HBITMAP)]
-
-
 class GdiSource:
     """Captura clásica, para cuando la GPU no permite duplicar el monitor."""
 
@@ -198,7 +189,7 @@ class GdiSource:
         if not screen_capture.gdi32.BitBlt(self._mem, 0, 0, self._w, self._h, self._screen,
                                            self._rect[0], self._rect[1], screen_capture.SRCCOPY):
             raise OSError("BitBlt")
-        self._draw_cursor()
+        screen_capture.draw_cursor(self._mem, self._rect[0], self._rect[1])
         screen_capture.gdi32.GdiFlush()
         frame = av.VideoFrame(self._w, self._h, "bgr0")
         plane = frame.planes[0]
@@ -209,22 +200,6 @@ class GdiSource:
             pad = bytes(plane.line_size - row)
             plane.update(b"".join(bytes(self._bits[y * row:(y + 1) * row]) + pad for y in range(self._h)))
         return frame
-
-    def _draw_cursor(self) -> None:
-        user32 = ctypes.windll.user32
-        info = _CURSORINFO(cbSize=ctypes.sizeof(_CURSORINFO))
-        if not user32.GetCursorInfo(ctypes.byref(info)) or not info.flags & 1:
-            return
-        icon = _ICONINFO()
-        handle = wt.HANDLE(info.hCursor)
-        if not user32.GetIconInfo(handle, ctypes.byref(icon)):
-            return
-        x = info.pt.x - self._rect[0] - icon.xHotspot
-        y = info.pt.y - self._rect[1] - icon.yHotspot
-        user32.DrawIconEx(wt.HDC(self._mem), int(x), int(y), handle, 0, 0, 0, None, 3)
-        for bitmap in (icon.hbmMask, icon.hbmColor):
-            if bitmap:
-                screen_capture.gdi32.DeleteObject(bitmap)
 
     def close(self) -> None:
         g = screen_capture.gdi32

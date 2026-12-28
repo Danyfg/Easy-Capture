@@ -1,17 +1,20 @@
-"""Visor y editor de capturas: anotaciones (rectángulo, círculo, flecha, lápiz,
-texto, bocadillo y caja de texto) con selección de color y grosor."""
+"""Visor y editor de capturas: anotaciones (formas, líneas, textos, foco, imágenes pegadas...)
+con color, relleno y grosor; recortar, girar y voltear."""
 from __future__ import annotations
 
+import base64
 import math
 import os
+from functools import lru_cache
 
-from PIL import Image
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PIL import Image, ImageFilter
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QFont, QFontMetricsF, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap,
+    QRegion, QTransform,
 )
 from PySide6.QtWidgets import (
-    QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu,
+    QApplication, QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu,
     QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 from PySide6.QtWidgets import QSizePolicy
@@ -43,7 +46,17 @@ SIZES: list[tuple[str, float]] = [("Fino", 0.6), ("Medio", 1.0), ("Grueso", 1.7)
 
 TEXT_TYPES = ("text", "bubble", "textbox")
 BOX_TYPES = ("bubble", "textbox")
-COVER_TYPES = ("pixelate", "redact")  # ocultan lo que hay debajo
+COVER_TYPES = ("pixelate", "blur", "redact")  # ocultan lo que hay debajo
+FILL_TYPES = ("rect", "ellipse")
+LINE_TYPES = ("arrow", "line")
+PLAIN_TYPES = ("spot", "image")  # sin color ni grosor
+SPOT_DIM = QColor(8, 11, 20, 155)  # lo que queda fuera del foco
+CROP_RATIOS = (("Libre", None), ("1:1", 1.0), ("4:3", 4 / 3), ("3:2", 3 / 2), ("16:9", 16 / 9), ("9:16", 9 / 16))
+PICTURE_FILTER = "Imágenes (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"
+
+# Relleno de rectángulos y círculos: "" (ninguno), "same", "soft" (deja ver lo de debajo) o un color
+FILLS = (("", "Sin relleno"), ("same", "Del mismo color"), ("soft", "Del mismo color, transparente"),
+         ("#FFFFFF", "Blanco"), ("#111111", "Negro"))
 TEXT_FONT_FAMILY = "Segoe UI"
 
 # Último estilo elegido (se recuerda entre ventanas del editor mientras la app está abierta)
@@ -52,6 +65,7 @@ MARKER_COLOR = "#FFD60A"
 MARKER_ALPHA = 105  # 0-255: deja leer lo que hay debajo
 _last_style: dict = {
     "color": ANNOT_COLOR, "marker_color": MARKER_COLOR, "redact_color": "#111111", "wmul": 1.0,
+    "fill": "", "outside": False,  # outside: ocultar lo de fuera de la zona, no lo de dentro
 }
 _COLOR_KEYS = {"marker": "marker_color", "redact": "redact_color"}
 
@@ -74,6 +88,49 @@ def qimage_to_pil(qimg: QImage) -> Image.Image:
     w, h = q.width(), q.height()
     buf = bytes(q.constBits())
     return Image.frombuffer("RGB", (w, h), buf, "raw", "RGB", q.bytesPerLine(), 1).copy()
+
+
+# --- imágenes pegadas ---------------------------------------------------------
+def picture_data(image: QImage) -> str:
+    """Imagen como texto, para guardarla junto a las demás anotaciones."""
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    if not image.save(buffer, "PNG", 80):
+        raise OSError("No se pudo preparar la imagen.")
+    return base64.b64encode(data.data()).decode("ascii")
+
+
+@lru_cache(maxsize=12)
+def picture_image(data: str) -> QImage:
+    return QImage.fromData(base64.b64decode(data), "PNG").convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+
+
+@lru_cache(maxsize=12)
+def dimmed_picture(data: str) -> QImage:
+    """La imagen pegada, oscurecida como lo que queda fuera del foco; lo transparente sigue igual."""
+    out = picture_image(data).copy()
+    p = QPainter(out)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)
+    p.fillRect(out.rect(), SPOT_DIM)
+    p.end()
+    return out
+
+
+def picture_from_mime(mime) -> QImage | None:
+    """Imagen que viene del portapapeles o arrastrada: la propia imagen o un archivo."""
+    for url in mime.urls() if mime.hasUrls() else ():
+        if url.isLocalFile():
+            reader = QImageReader(url.toLocalFile())
+            reader.setAutoTransform(True)
+            image = reader.read()
+            if not image.isNull():
+                return image
+    if mime.hasImage():
+        image = QImage(mime.imageData())
+        if not image.isNull():
+            return image
+    return None
 
 
 def line_width_for(image_size: QSize) -> float:
@@ -104,6 +161,24 @@ def pixelated(image: QImage, rect: QRect, block: float) -> QImage:
             cols, rows, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
         patch = small.scaled(
             rect.size(), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+        while len(_pixel_cache) >= 24:
+            _pixel_cache.pop(next(iter(_pixel_cache)))
+        _pixel_cache[key] = patch
+    return patch
+
+
+def blurred(image: QImage, rect: QRect, size: float) -> QImage:
+    """Zona desenfocada. Se reduce antes: es más rápido y borra de verdad el detalle."""
+    key = ("blur", image.cacheKey(), rect.getRect(), round(size))
+    patch = _pixel_cache.get(key)
+    if patch is None:
+        k = max(1.0, size / 5)
+        small = image.copy(rect).scaled(
+            max(1, round(rect.width() / k)), max(1, round(rect.height() / k)),
+            Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        soft = qimage_to_pil(small).convert("RGB").filter(ImageFilter.GaussianBlur(size * 0.6 / k))
+        patch = QImage(soft.tobytes(), soft.width, soft.height, soft.width * 3, QImage.Format.Format_RGB888).scaled(
+            rect.size(), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
         while len(_pixel_cache) >= 24:
             _pixel_cache.pop(next(iter(_pixel_cache)))
         _pixel_cache[key] = patch
@@ -227,7 +302,65 @@ def ann_rect(ann: dict) -> QRectF:
     return QRectF(QPointF(ann["x1"], ann["y1"]), QPointF(ann["x2"], ann["y2"])).normalized()
 
 
-def paint_annotation(p: QPainter, ann: dict, scale: float, line_w: float, image: QImage) -> None:
+def fill_color(ann: dict) -> QColor | None:
+    fill = ann.get("fill")
+    if not fill:
+        return None
+    color = QColor(ann["color"] if fill in ("same", "soft") else fill)
+    if fill == "soft":
+        color.setAlpha(70)
+    return color
+
+
+def kept_region(annotations: list[dict]) -> QRegion:
+    """Lo que dejan a la vista las zonas que ocultan lo de fuera; si hay varias, todas se ven."""
+    region = QRegion()
+    for ann in annotations:
+        if ann.get("outside"):
+            region += ann_rect(ann).toAlignedRect()
+    return region
+
+
+def cover_region(ann: dict, image: QImage, kept: QRegion) -> QRegion:
+    """Píxeles que oculta una anotación. Son enteros: un borde suavizado dejaría entrever lo de debajo."""
+    whole = QRegion(image.rect())
+    return whole - kept if ann.get("outside") else whole & ann_rect(ann).toAlignedRect()
+
+
+def paint_annotations(p: QPainter, annotations: list[dict], scale: float, line_w: float, image: QImage) -> None:
+    """Pinta todas las anotaciones en su orden, con el foco si lo hay."""
+    spots = [ann_rect(a) for a in annotations if a["type"] == "spot"]
+    kept = kept_region(annotations)
+    if not spots:
+        for ann in annotations:
+            paint_annotation(p, ann, scale, line_w, image, kept)
+        return
+    lit = QPainterPath()
+    for r in spots:
+        one = QPainterPath()
+        one.addRoundedRect(r, line_w * 2, line_w * 2)
+        lit = lit.united(one)  # así, donde se cruzan dos focos no se acumula
+    shade = QPainterPath()
+    shade.addRect(QRectF(image.rect()))
+    shade = shade.subtracted(lit)
+    p.fillPath(shade, SPOT_DIM)
+    # Flechas, formas y textos no se oscurecen; lo tapado y las imágenes pegadas, sí
+    for ann in annotations:
+        paint_annotation(p, ann, scale, line_w, image, kept)
+        if ann["type"] in (*COVER_TYPES, "image"):
+            p.save()
+            p.setClipPath(shade, Qt.ClipOperation.IntersectClip)
+            if ann["type"] == "image":
+                p.drawImage(ann_rect(ann), dimmed_picture(ann["png"]))
+            else:
+                area = QPainterPath()
+                area.addRegion(cover_region(ann, image, kept))
+                p.fillPath(area, SPOT_DIM)
+            p.restore()
+
+
+def paint_annotation(p: QPainter, ann: dict, scale: float, line_w: float, image: QImage,
+                     kept: QRegion | None = None) -> None:
     """Pinta una anotación en coordenadas de imagen (el painter ya está escalado)."""
     color = QColor(ann.get("color", ANNOT_COLOR))
     wmul = float(ann.get("wmul", 1.0))
@@ -238,12 +371,18 @@ def paint_annotation(p: QPainter, ann: dict, scale: float, line_w: float, image:
     if kind in ("rect", "ellipse"):
         pen = QPen(color, w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
         p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
+        fill = fill_color(ann)
+        p.setBrush(Qt.BrushStyle.NoBrush if fill is None else fill)
         r = QRectF(QPointF(ann["x1"], ann["y1"]), QPointF(ann["x2"], ann["y2"])).normalized()
         if kind == "rect":
             p.drawRect(r)
         else:
             p.drawEllipse(r)
+    elif kind == "line":
+        p.setPen(QPen(color, w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(ann["x1"], ann["y1"]), QPointF(ann["x2"], ann["y2"]))
+    elif kind == "image":
+        p.drawImage(ann_rect(ann), picture_image(ann["png"]))
     elif kind == "arrow":
         x1, y1, x2, y2 = ann["x1"], ann["y1"], ann["x2"], ann["y2"]
         dx, dy = x2 - x1, y2 - y1
@@ -287,16 +426,22 @@ def paint_annotation(p: QPainter, ann: dict, scale: float, line_w: float, image:
     elif kind == "step":
         paint_step(p, ann, color)
     elif kind in COVER_TYPES:
-        # Píxeles enteros: un borde suavizado dejaría entrever lo de debajo
-        r = ann_rect(ann).toAlignedRect().intersected(image.rect())
+        region = cover_region(ann, image, kept_region([ann]) if kept is None else kept)
+        r = region.boundingRect()
         if r.isEmpty():
             return
+        p.save()
+        if ann.get("outside"):
+            area = QPainterPath()
+            area.addRegion(region)
+            p.setClipPath(area, Qt.ClipOperation.IntersectClip)
         if ann.get("fixed"):
             p.drawImage(r, image, r)  # ya está incrustado: se repite para tapar lo que haya debajo
         elif kind == "redact":
             p.fillRect(r, color)
         else:
-            p.drawImage(r, pixelated(image, r, float(ann["size"])))
+            p.drawImage(r, (blurred if kind == "blur" else pixelated)(image, r, float(ann["size"])))
+        p.restore()
     elif kind == "marker":
         pts = ann.get("points") or []
         if not pts:
@@ -367,23 +512,43 @@ def render_flat(image: QImage, annotations: list[dict]) -> QImage:
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
     p.drawImage(0, 0, image)
     lw = line_width_for(image.size())
-    for ann in annotations:
-        paint_annotation(p, ann, 1.0, lw, image)
+    paint_annotations(p, annotations, 1.0, lw, image)
     p.end()
     return out
+
+
+def merge_pictures(image: QImage, annotations: list[dict]) -> tuple[QImage, list[dict]]:
+    """Incrusta las imágenes pegadas que se tapan o pixelan: si siguieran aparte, lo ocultado se conservaría."""
+    kept = kept_region(annotations)
+    hidden = [
+        a for i, a in enumerate(annotations) if a["type"] == "image" and any(
+            c["type"] in COVER_TYPES and cover_region(c, image, kept).intersects(ann_rect(a).toAlignedRect())
+            for c in annotations[i + 1:])
+    ]
+    if not hidden:
+        return image, annotations
+    out = image.copy()
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    for ann in hidden:
+        p.drawImage(ann_rect(ann), picture_image(ann["png"]))
+    p.end()
+    return out, [a for a in annotations if not any(a is h for h in hidden)]
 
 
 def fix_covers(image: QImage, annotations: list[dict]) -> tuple[QImage, list[dict]]:
     """Incrusta en la imagen lo pixelado y lo tapado, para poder conservarla sin guardar
     lo que se quiso ocultar. Esas anotaciones ya no se pueden mover ni quitar."""
+    image, annotations = merge_pictures(image, annotations)
     if not any(a["type"] in COVER_TYPES and not a.get("fixed") for a in annotations):
         return image, annotations
     out = image.copy()
     p = QPainter(out)
     lw = line_width_for(image.size())
+    kept = kept_region(annotations)
     for ann in annotations:
         if ann["type"] in COVER_TYPES and not ann.get("fixed"):
-            paint_annotation(p, ann, 1.0, lw, image)
+            paint_annotation(p, ann, 1.0, lw, image, kept)
     p.end()
     return out, [{**a, "fixed": True} if a["type"] in COVER_TYPES else a for a in annotations]
 
@@ -450,6 +615,33 @@ def shift_annotation(ann: dict, dx: float, dy: float) -> dict:
     return out
 
 
+TURNS = {"right": QTransform().rotate(90), "left": QTransform().rotate(-90),
+         "horizontal": QTransform().scale(-1, 1), "vertical": QTransform().scale(1, -1)}
+
+
+def turn_annotation(ann: dict, turn: str, width: int, height: int) -> dict:
+    """Copia de la anotación tras girar o voltear una imagen de ese tamaño. Los textos no se tumban."""
+    spot = {"right": lambda x, y: (height - y, x), "left": lambda x, y: (y, width - x),
+            "horizontal": lambda x, y: (width - x, y), "vertical": lambda x, y: (x, height - y)}[turn]
+    out, kind = dict(ann), ann["type"]
+    if "points" in ann:
+        out["points"] = [spot(x, y) for x, y in ann["points"]]
+    elif kind == "step":
+        out["x"], out["y"] = spot(ann["x"], ann["y"])
+    elif kind in TEXT_TYPES:
+        r = edit_box(ann)
+        cx, cy = spot(r.center().x(), r.center().y())
+        left, top = cx - r.width() / 2, cy - r.height() / 2
+        out.update({"x": left, "y": top} if kind == "text" else
+                   {"x1": left, "y1": top, "x2": left + r.width(), "y2": top + r.height()})
+    else:
+        out["x1"], out["y1"] = spot(ann["x1"], ann["y1"])
+        out["x2"], out["y2"] = spot(ann["x2"], ann["y2"])
+        if kind == "image":
+            out["png"] = picture_data(picture_image(ann["png"]).transformed(TURNS[turn]))
+    return out
+
+
 # --- borrador -----------------------------------------------------------------
 ERASER_REACH = 7.0  # margen (px de pantalla) para acertar en líneas finas
 
@@ -460,9 +652,9 @@ def _polyline(ann: dict) -> list[tuple[float, float]]:
     if kind in ("pen", "marker"):
         return ann["points"]
     x1, y1, x2, y2 = ann["x1"], ann["y1"], ann["x2"], ann["y2"]
-    if kind == "arrow":
+    if kind in LINE_TYPES:
         return [(x1, y1), (x2, y2)]
-    if kind == "rect":
+    if kind != "ellipse":
         return [(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)]
     cx, cy, rx, ry = (x1 + x2) / 2, (y1 + y2) / 2, abs(x2 - x1) / 2, abs(y2 - y1) / 2
     return [(cx + rx * math.cos(i * math.pi / 32), cy + ry * math.sin(i * math.pi / 32)) for i in range(65)]
@@ -478,7 +670,7 @@ def _segment_distance(x: float, y: float, a: tuple[float, float], b: tuple[float
 def annotation_hit(ann: dict, x: float, y: float, reach: float, line_w: float) -> bool:
     """¿Está el punto sobre la anotación? (coordenadas de imagen)
 
-    Rectángulos y círculos solo cuentan por su borde: están vacíos por dentro."""
+    Rectángulos y círculos sin relleno, y los focos, solo cuentan por su borde: dentro puede haber otras cosas."""
     if ann.get("fixed"):
         return False
     kind = ann["type"]
@@ -488,7 +680,12 @@ def annotation_hit(ann: dict, x: float, y: float, reach: float, line_w: float) -
     if kind in BOX_TYPES:
         r, _inner = box_geometry(ann)
         return r.contains(pt) or (kind == "bubble" and bubble_path(r, float(ann["size"])).contains(pt))
-    if kind in COVER_TYPES:
+    if ann.get("fill"):
+        shape = QPainterPath()
+        (shape.addRect if kind == "rect" else shape.addEllipse)(ann_rect(ann))
+        if shape.contains(pt):
+            return True
+    if (kind in COVER_TYPES and not ann.get("outside")) or kind == "image":
         return ann_rect(ann).adjusted(-reach, -reach, reach, reach).contains(pt)
     if kind == "step":
         return math.hypot(x - ann["x"], y - ann["y"]) <= step_radius(ann) + reach
@@ -506,7 +703,7 @@ def annotation_bounds(ann: dict, line_w: float) -> QRectF:
     if kind in BOX_TYPES:
         r, _inner = box_geometry(ann)
         return bubble_path(r, float(ann["size"])).boundingRect() if kind == "bubble" else r
-    if kind in COVER_TYPES:
+    if kind in (*COVER_TYPES, *PLAIN_TYPES):
         return ann_rect(ann)
     if kind == "step":
         return step_rect(ann)
@@ -533,7 +730,7 @@ def edit_box(ann: dict) -> QRectF:
 
 def handles(ann: dict) -> dict[str, QPointF]:
     """Tiradores de una anotación: nombre de la parte -> posición."""
-    if ann["type"] == "arrow":
+    if ann["type"] in LINE_TYPES:
         return {"p1": QPointF(ann["x1"], ann["y1"]), "p2": QPointF(ann["x2"], ann["y2"])}
     r = edit_box(ann)
     if ann["type"] in ("text", "step"):
@@ -576,6 +773,12 @@ def resize_annotation(ann: dict, part: str, dx: float, dy: float) -> dict:
         top = min(top + dy, bottom - 4)
     if "b" in part:
         bottom = max(bottom + dy, top + 4)
+    if ann["type"] == "image" and len(part) == 2 and r.width() and r.height():
+        # Por las esquinas no se deforma
+        ratio = max((right - left) / r.width(), (bottom - top) / r.height())
+        w, h = r.width() * ratio, r.height() * ratio
+        left, right = (right - w, right) if "l" in part else (left, left + w)
+        top, bottom = (bottom - h, bottom) if "t" in part else (top, top + h)
     if "points" in ann:
         fx = (right - left) / r.width() if r.width() else 1.0
         fy = (bottom - top) / r.height() if r.height() else 1.0
@@ -606,6 +809,8 @@ class EditorCanvas(QWidget):
         self._editing_ann: dict | None = None
         self.crop_sel: QRectF | None = None  # selección pendiente, en píxeles de imagen
         self._crop_drag: tuple[str, float, float, QRectF] | None = None
+        self.crop_ratio: float | None = None  # ancho / alto; None: libre
+        self._crop_base: QRectF | None = None  # lo elegido a mano, de donde parten las proporciones
         # Estados anteriores: (imagen, anotaciones). Qt y las listas comparten los
         # datos sin cambios, así que cada paso ocupa muy poco.
         self._undo: list[tuple[QImage, list[dict]]] = []
@@ -638,6 +843,33 @@ class EditorCanvas(QWidget):
     def wmul(self) -> float:
         return self._active["wmul"] if self._active else _last_style["wmul"]
 
+    @property
+    def fill(self) -> str:
+        return self._active.get("fill", "") if self._active else _last_style["fill"]
+
+    def set_fill(self, fill: str) -> None:
+        """Relleno de la forma seleccionada y de las siguientes."""
+        _last_style["fill"] = fill
+        ann = self._sel
+        if ann is not None and ann["type"] in FILL_TYPES and ann.get("fill", "") != fill:
+            self._push_undo()
+            self._replace(ann, {**ann, "fill": fill})
+            self.changed.emit()
+
+    @property
+    def outside(self) -> bool:
+        return bool(self._sel.get("outside")) if self._sel else _last_style["outside"]
+
+    def set_outside(self, on: bool) -> None:
+        """Ocultar lo de fuera de la zona en vez de lo de dentro."""
+        _last_style["outside"] = on
+        ann = self._sel
+        if ann is not None and ann["type"] in COVER_TYPES and bool(ann.get("outside")) != on:
+            self._push_undo()
+            self._replace(ann, {**ann, "outside": on})
+            self._merge_hidden()
+            self.changed.emit()
+
     def set_view(self, scale: float, offset: QPointF) -> None:
         self.scale = max(0.001, scale)
         self.offset = QPointF(offset)
@@ -664,11 +896,11 @@ class EditorCanvas(QWidget):
             _last_style[self._color_key] = color
         if wmul is not None:
             _last_style["wmul"] = float(wmul)
-        if ann is None:
+        if ann is None or ann["type"] in PLAIN_TYPES:
             return
         # Hay un texto a medias o una anotación seleccionada: se le aplica el cambio
         new = dict(ann)
-        if color is not None and ann["type"] != "pixelate":
+        if color is not None and ann["type"] not in ("pixelate", "blur"):
             new["color"] = color
         if wmul is not None:
             new["wmul"] = float(wmul)
@@ -707,7 +939,44 @@ class EditorCanvas(QWidget):
     def _add(self, ann: dict) -> None:
         self._push_undo()
         self.annotations.append(ann)
+        self._merge_hidden()
         self.changed.emit()
+
+    def _merge_hidden(self) -> None:
+        """Dentro del mismo paso de deshacer que el cambio que lo provoca."""
+        self.image, self.annotations = merge_pictures(self.image, self.annotations)
+        if self._sel is not None and not any(a is self._sel for a in self.annotations):
+            self.select(None)
+        self.update()
+
+    def add_picture(self, picture: QImage, center: QPointF | None = None) -> None:
+        """Pone otra imagen encima, seleccionada para moverla o cambiar su tamaño."""
+        size, limit = picture.size(), self.image.size()
+        if size.width() > limit.width() or size.height() > limit.height():
+            picture = picture.scaled(limit * 0.8, Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+        w, h = float(picture.width()), float(picture.height())
+        at = center or QPointF(limit.width() / 2, limit.height() / 2)
+        x = max(0.0, min(limit.width() - w, at.x() - w / 2))
+        y = max(0.0, min(limit.height() - h, at.y() - h / 2))
+        ann = {"type": "image", "color": ANNOT_COLOR, "wmul": 1.0, "png": picture_data(picture),
+               "x1": x, "y1": y, "x2": x + w, "y2": y + h}
+        self._add(ann)
+        self.select(ann)
+
+    def turn(self, how: str) -> None:
+        """Gira ("right", "left") o voltea ("horizontal", "vertical") la imagen con sus anotaciones."""
+        self.finish_text()
+        self.clear_crop()
+        self.select(None)
+        width, height = self.image.width(), self.image.height()
+        self._push_undo()
+        self.image = self.image.transformed(TURNS[how]).convertToFormat(QImage.Format.Format_RGB888)
+        self.annotations = [turn_annotation(ann, how, width, height) for ann in self.annotations]
+        self._hover = None
+        self.changed.emit()
+        self.image_replaced.emit()
+        self.update()
 
     def add_covers(self, boxes: list[tuple[int, int, int, int]], style: str) -> None:
         """Tapa varias zonas de una vez; se deshace en un solo paso y cada una se puede retocar."""
@@ -719,8 +988,8 @@ class EditorCanvas(QWidget):
                 # Bloques casi tan altos como la letra: no se puede adivinar el texto
                 ann["size"] = max(8.0, (bottom - top) * 0.7)
             self.annotations.append(ann)
+        self._merge_hidden()
         self.changed.emit()
-        self.update()
 
     def undo(self) -> None:
         if self._editor is not None:
@@ -765,12 +1034,51 @@ class EditorCanvas(QWidget):
 
     def _new_ann(self, kind: str, **fields) -> dict:
         ann = {"type": kind, "color": self.color, "wmul": self.wmul}
-        if kind in (*TEXT_TYPES, "pixelate", "step"):
+        if kind in (*TEXT_TYPES, "pixelate", "blur", "step"):
             ann["size"] = font_px_for(self.image.size(), self.wmul)
         if kind in TEXT_TYPES:
             ann["text"] = ""
+        if kind in FILL_TYPES and self.fill:
+            ann["fill"] = self.fill
+        if kind in COVER_TYPES and _last_style["outside"]:
+            ann["outside"] = True
         ann.update(fields)
         return ann
+
+    # --- duplicar y ordenar ---------------------------------------------------------
+    def duplicate_selected(self) -> bool:
+        ann = self._sel
+        if ann is None or self._sel_drag is not None:
+            return False
+        step = 16 / self.scale
+        r = edit_box(ann)
+        # Hacia abajo y a la derecha; si se saldría de la imagen, hacia el otro lado
+        dx = step if r.right() + step <= self.image.width() else -step
+        dy = step if r.bottom() + step <= self.image.height() else -step
+        new = shift_annotation(ann, dx, dy)
+        if ann["type"] == "step":
+            new["n"] = self.next_step()
+        self._add(new)
+        self.select(new if any(a is new for a in self.annotations) else None)
+        return True
+
+    def reorder_selected(self, where: str) -> bool:
+        """Sube o baja la anotación: "up", "down", "front" o "back"."""
+        ann = self._sel
+        if ann is None or self._sel_drag is not None:
+            return False
+        at = next(i for i, a in enumerate(self.annotations) if a is ann)
+        last = len(self.annotations) - 1
+        to = {"up": min(last, at + 1), "down": max(0, at - 1), "front": last, "back": 0}[where]
+        if to == at:
+            return False
+        self._push_undo()
+        items = [a for a in self.annotations if a is not ann]
+        items.insert(to, ann)
+        self.annotations = items
+        self._merge_hidden()
+        self.changed.emit()
+        return True
 
     # --- numeración ----------------------------------------------------------------
     def next_step(self) -> int:
@@ -813,10 +1121,49 @@ class EditorCanvas(QWidget):
         s = self.crop_sel
         left, top = int(round(s.left())), int(round(s.top()))
         right, bottom = int(round(s.right())), int(round(s.bottom()))
+        if self.crop_ratio:  # que el redondeo no estropee la proporción
+            width = max(1, min(right - left, int((self.image.height() - top) * self.crop_ratio)))
+            right, bottom = left + width, top + max(1, round(width / self.crop_ratio))
         return QRect(left, top, max(1, right - left), max(1, bottom - top)).intersected(self.image.rect())
 
+    def set_crop_ratio(self, ratio: float | None) -> None:
+        """Fija la proporción; la selección (o la imagen entera) se ajusta a ella por dentro."""
+        self.crop_ratio = ratio
+        if ratio:
+            box = self._crop_base or QRectF(self.image.rect())
+            w = min(box.width(), box.height() * ratio)
+            sel = QRectF(0, 0, w, w / ratio)
+            sel.moveCenter(box.center())
+            self.crop_sel = sel
+        self.crop_changed.emit()
+        self.update()
+
+    def _ratio_crop(self, part: str, dx: float, dy: float, start: QRectF) -> QRectF:
+        """Selección con proporción fija al arrastrar un borde o una esquina."""
+        ratio, iw, ih = self.crop_ratio, float(self.image.width()), float(self.image.height())
+        cx, cy = start.center().x(), start.center().y()
+        if len(part) == 2:
+            # La esquina contraria no se mueve
+            ax, ay = (start.right() if "l" in part else start.left()), (start.bottom() if "t" in part else start.top())
+            px, py = (start.left() if "l" in part else start.right()) + dx, (start.top() if "t" in part else start.bottom()) + dy
+            right, down = px >= ax, py >= ay
+            w = min(max(abs(px - ax), abs(py - ay) * ratio), iw - ax if right else ax, (ih - ay if down else ay) * ratio)
+            h = w / ratio
+            return QRectF(ax if right else ax - w, ay if down else ay - h, w, h)
+        if part in ("l", "r"):
+            ax = start.right() if part == "l" else start.left()
+            px = (start.left() if part == "l" else start.right()) + dx
+            right = px >= ax
+            w = min(abs(px - ax), iw - ax if right else ax, 2 * min(cy, ih - cy) * ratio)
+            return QRectF(ax if right else ax - w, cy - w / ratio / 2, w, w / ratio)
+        ay = start.bottom() if part == "t" else start.top()
+        py = (start.top() if part == "t" else start.bottom()) + dy
+        down = py >= ay
+        h = min(abs(py - ay), ih - ay if down else ay, 2 * min(cx, iw - cx) / ratio)
+        return QRectF(cx - h * ratio / 2, ay if down else ay - h, h * ratio, h)
+
     def clear_crop(self) -> None:
-        self._crop_drag = None
+        self._crop_drag = self._crop_base = None
         if self.crop_sel is not None:
             self.crop_sel = None
             self.crop_changed.emit()
@@ -874,6 +1221,8 @@ class EditorCanvas(QWidget):
             dx = max(-start.left(), min(iw - start.right(), dx))
             dy = max(-start.top(), min(ih - start.bottom(), dy))
             self.crop_sel = start.translated(dx, dy)
+        elif self.crop_ratio:
+            self.crop_sel = self._ratio_crop(part, dx, dy, start)
         else:
             left, top, right, bottom = start.left(), start.top(), start.right(), start.bottom()
             if "l" in part:
@@ -894,6 +1243,7 @@ class EditorCanvas(QWidget):
         s = self.crop_sel
         if s is not None and (min(s.width(), s.height()) * self.scale < 5 or min(s.width(), s.height()) < 1):
             self.clear_crop()  # clic suelto
+        self._crop_base = self.crop_sel
         self.crop_changed.emit()
 
     def _paint_crop(self, p: QPainter, target: QRectF) -> None:
@@ -988,7 +1338,7 @@ class EditorCanvas(QWidget):
         def to_screen(pt: QPointF) -> QPointF:
             return QPointF(self.offset.x() + pt.x() * self.scale, self.offset.y() + pt.y() * self.scale)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        if self._sel["type"] != "arrow":
+        if self._sel["type"] not in LINE_TYPES:
             r = edit_box(self._sel)
             p.setPen(QPen(QColor("#5D7CFF"), 1.3, Qt.PenStyle.DashLine))
             p.drawRect(QRectF(to_screen(r.topLeft()), to_screen(r.bottomRight())))
@@ -1209,7 +1559,13 @@ class EditorCanvas(QWidget):
         self.update()
 
     def _apply_drag(self, draft: dict, x: float, y: float, mods) -> None:
-        if draft["type"] in ("rect", "ellipse", *BOX_TYPES, *COVER_TYPES) and (mods & Qt.KeyboardModifier.ShiftModifier):
+        if draft["type"] in LINE_TYPES and (mods & Qt.KeyboardModifier.ShiftModifier):
+            # Horizontal, vertical o en diagonal
+            dx, dy = x - draft["x1"], y - draft["y1"]
+            angle = round(math.atan2(dy, dx) / (math.pi / 4)) * math.pi / 4
+            length = dx * math.cos(angle) + dy * math.sin(angle)
+            x, y = draft["x1"] + length * math.cos(angle), draft["y1"] + length * math.sin(angle)
+        elif mods & Qt.KeyboardModifier.ShiftModifier:
             dx, dy = x - draft["x1"], y - draft["y1"]
             d = max(abs(dx), abs(dy))
             x = draft["x1"] + math.copysign(d, dx or 1.0)
@@ -1253,7 +1609,10 @@ class EditorCanvas(QWidget):
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton and self._sel_drag is not None:
             self._select_move(*self._to_image(event.position()))
+            moved = self._sel_drag[4]
             self._sel_drag = None
+            if moved:
+                self._merge_hidden()  # quizá se ha puesto algo que tapa sobre una imagen pegada
             return
         if event.button() == Qt.MouseButton.LeftButton and self._crop_drag is not None:
             self._crop_move(*self._to_image(event.position()))
@@ -1303,7 +1662,7 @@ class EditorCanvas(QWidget):
             w = abs(draft["x2"] - draft["x1"]) * self.scale
             h = abs(draft["y2"] - draft["y1"]) * self.scale
             dist = math.hypot(draft["x2"] - draft["x1"], draft["y2"] - draft["y1"]) * self.scale
-            keep = (w >= 5 and h >= 5) if kind in ("rect", "ellipse", *COVER_TYPES) else (dist >= 8)
+            keep = (w >= 5 and h >= 5) if kind in ("rect", "ellipse", "spot", *COVER_TYPES) else (dist >= 8)
         if keep:
             self._add(draft)
         self.update()
@@ -1338,13 +1697,13 @@ class EditorCanvas(QWidget):
             p.drawRect(target.adjusted(0.5, 0.5, -0.5, -0.5))
         p.translate(self.offset)
         p.scale(self.scale, self.scale)
-        for ann in self.annotations:
-            # Un texto que se corrige se pinta en su sitio, sin cambiar de orden
-            paint_annotation(p, self._editing_ann if ann is self._edit_orig else ann, self.scale, lw, self.image)
+        # Un texto que se corrige se pinta en su sitio, sin cambiar de orden
+        shown = [self._editing_ann if ann is self._edit_orig else ann for ann in self.annotations]
         if self._draft is not None:
-            paint_annotation(p, self._draft, self.scale, lw, self.image)
+            shown.append(self._draft)
         if self._editing_ann is not None and self._edit_orig is None:
-            paint_annotation(p, self._editing_ann, self.scale, lw, self.image)
+            shown.append(self._editing_ann)
+        paint_annotations(p, shown, self.scale, lw, self.image)
         if self._hover is not None:
             erasing = self.tool == "eraser"
             pen = QPen(QColor("#FF5F6D" if erasing else "#5D7CFF"), 1.6, Qt.PenStyle.DashLine)
@@ -1391,6 +1750,7 @@ class EditorWindow(QWidget):
         self.setWindowTitle(f"Easy Capture — {os.path.basename(path)}")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setMinimumSize(860, 560)
+        self.setAcceptDrops(True)
         self.fit_mode = True
         self.zoom_factor = 1.0
         self.fit_scale = 1.0
@@ -1443,6 +1803,8 @@ class EditorWindow(QWidget):
 
         self._crop_bar = self._build_crop_bar()
         self._crop_bar.hide()
+        self._cover_bar = self._build_cover_bar()
+        self._cover_bar.hide()
 
         self._update_info()
         geo = self.screen().availableGeometry() if self.screen() is not None else None
@@ -1538,8 +1900,17 @@ class EditorWindow(QWidget):
         lay = QHBoxLayout(bar)
         lay.setContentsMargins(14, 8, 8, 8)
         lay.setSpacing(8)
+        self.ratio_combo = QComboBox(bar)
+        for name, ratio in CROP_RATIOS:
+            self.ratio_combo.addItem(name, ratio)
+        self.ratio_combo.setToolTip("Proporción del recorte")
+        self.ratio_combo.setFixedWidth(92)
+        self.ratio_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.ratio_combo.currentIndexChanged.connect(
+            lambda i: self.canvas.set_crop_ratio(self.ratio_combo.itemData(i)))
+        lay.addWidget(self.ratio_combo)
         self.crop_label = make_label("", "muted", bar)
-        self.crop_label.setMinimumWidth(110)
+        self.crop_label.setMinimumWidth(150)
         lay.addWidget(self.crop_label)
         self.btn_crop_cancel = make_button("Cancelar", "secondaryBtn", None, "#DCE3F5", 16, bar)
         self.btn_crop_cancel.setToolTip("Cancelar el recorte (Esc)")
@@ -1554,14 +1925,44 @@ class EditorWindow(QWidget):
     def _sync_crop_bar(self) -> None:
         rect = self.canvas.crop_rect()
         # Oculta mientras se arrastra para no tapar la imagen
-        if rect is None or self.canvas._crop_drag is not None:
+        if self.canvas.tool != "crop" or self.canvas._crop_drag is not None:
             self._crop_bar.hide()
             return
-        self.crop_label.setText(f"{rect.width()} × {rect.height()} px")
-        self._crop_bar.adjustSize()
-        self._crop_bar.move((self.width() - self._crop_bar.width()) // 2, self.height() - self._crop_bar.height() - 26)
-        self._crop_bar.show()
-        self._crop_bar.raise_()
+        self.crop_label.setText("Arrastra la zona" if rect is None else f"{rect.width()} × {rect.height()} px")
+        self.btn_crop_apply.setEnabled(rect is not None)
+        self._float_bar(self._crop_bar)
+
+    def _float_bar(self, bar: QFrame) -> None:
+        """Abajo en el centro, encima de la imagen."""
+        bar.adjustSize()
+        bar.move((self.width() - bar.width()) // 2, self.height() - bar.height() - 26)
+        bar.show()
+        bar.raise_()
+
+    def _build_cover_bar(self) -> QFrame:
+        """Barra flotante de Pixelar, Desenfocar y Tapar: qué lado de la zona se oculta."""
+        bar = QFrame(self)
+        bar.setObjectName("editorBar")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(14, 8, 8, 8)
+        lay.setSpacing(6)
+        lay.addWidget(make_label("Ocultar", "muted", bar))
+        self.cover_group = QButtonGroup(self)
+        for outside, text in ((False, "Lo de dentro"), (True, "Lo de fuera")):
+            btn = self._tool_btn(text, "outside" if outside else "redact", True)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.clicked.connect(lambda _checked=False, o=outside: self.canvas.set_outside(o))
+            self.cover_group.addButton(btn, int(outside))
+            lay.addWidget(btn)
+        return bar
+
+    def _sync_cover_bar(self) -> None:
+        kind = self.canvas._sel["type"] if self.canvas._sel else self.canvas.tool
+        if kind not in COVER_TYPES:
+            self._cover_bar.hide()
+            return
+        self.cover_group.button(int(self.canvas.outside)).setChecked(True)
+        self._float_bar(self._cover_bar)
 
     def _apply_crop(self) -> None:
         if self.canvas.apply_crop():
@@ -1572,6 +1973,7 @@ class EditorWindow(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._sync_crop_bar()
+        self._sync_cover_bar()
 
     def _build_tools_bar(self) -> QFrame:
         """Segunda barra: herramientas de dibujo, color y grosor."""
@@ -1590,7 +1992,8 @@ class EditorWindow(QWidget):
             ("btn_crop", "crop", "crop", "Recortar (X) · arrastra la zona que quieres conservar"),
             ("btn_rect", "rect", "rect", "Rectángulo (R) · Mayús: cuadrado"),
             ("btn_ellipse", "ellipse", "ellipse", "Círculo / elipse (O) · Mayús: círculo perfecto"),
-            ("btn_arrow", "arrow", "arrow", "Flecha (F)"),
+            ("btn_arrow", "arrow", "arrow", "Flecha (F) · Mayús: recta o en diagonal"),
+            ("btn_line", "line", "line", "Línea recta (I) · Mayús: horizontal, vertical o en diagonal"),
             ("btn_pen", "pen", "pen", "Lápiz: dibujo a mano alzada (L)"),
             ("btn_marker", "marker", "marker", "Marcador fluorescente (M) · Mayús: línea recta"),
             ("btn_step", "step", "step",
@@ -1599,7 +2002,9 @@ class EditorWindow(QWidget):
             ("btn_text", "text", "text", "Texto (T) · clic donde quieras escribir"),
             ("btn_bubble", "bubble", "bubble", "Bocadillo (B) · arrastra para dibujarlo y escribe"),
             ("btn_textbox", "textbox", "textbox", "Caja de texto (C) · arrastra para dibujarla y escribe"),
+            ("btn_spot", "spot", "spot", "Foco (K) · arrastra sobre lo que quieras destacar; el resto se oscurece"),
             ("btn_pixelate", "pixelate", "pixelate", "Pixelar (P) · arrastra sobre lo que quieras ocultar"),
+            ("btn_blur", "blur", "blur", "Desenfocar (D) · más suave a la vista; para contraseñas usa Tapar"),
             ("btn_redact", "redact", "redact", "Tapar con color sólido (S) · lo más seguro para contraseñas"),
             ("btn_eraser", "eraser", "eraser", "Borrador (E) · clic o arrastra sobre lo que quieras quitar"),
         ]
@@ -1632,11 +2037,12 @@ class EditorWindow(QWidget):
         self.btn_frame.setChecked(self.canvas.frame is not None)
         self.btn_frame.clicked.connect(self._choose_frame)
         lay.addWidget(self.btn_frame)
+        self.btn_picture = self._tool_btn("Imagen", "image", False, "Girar, voltear o poner otra imagen encima")
+        self.btn_picture.clicked.connect(self._show_picture_menu)
+        lay.addWidget(self.btn_picture)
 
         lay.addStretch(1)
 
-        lay.addWidget(make_label("Color", "muted", bar))
-        lay.addSpacing(4)
         self.color_group = QButtonGroup(self)
         self.color_group.setExclusive(True)
         self._swatch_buttons: list[tuple[str, QPushButton]] = []
@@ -1662,8 +2068,13 @@ class EditorWindow(QWidget):
         self.color_group.addButton(self.btn_custom_color)
         lay.addWidget(self.btn_custom_color)
 
-        lay.addSpacing(12)
-        lay.addWidget(make_label("Grosor", "muted", bar))
+        self.btn_fill = self._tool_btn("", "fill", False, "Relleno de rectángulos y círculos. "
+                                       "Para ocultar datos usa Pixelar o Tapar: lo de debajo de un relleno se conserva")
+        self.btn_fill.setFixedSize(QSize(34, 34))
+        self.btn_fill.setStyleSheet("padding: 0px;")
+        self.btn_fill.clicked.connect(self._show_fill_menu)
+        lay.addWidget(self.btn_fill)
+        lay.addSpacing(4)
         self.size_combo = QComboBox(bar)
         for label, mul in SIZES:
             self.size_combo.addItem(label, mul)
@@ -1681,10 +2092,13 @@ class EditorWindow(QWidget):
     def _sync_style(self) -> None:
         """Muestra el color y el grosor de la selección o de la herramienta."""
         self._sync_color_buttons()
+        if hasattr(self, "_cover_bar"):  # aún no existe al montar la ventana
+            self._sync_cover_bar()
         cur = min(range(len(SIZES)), key=lambda i: abs(SIZES[i][1] - self.canvas.wmul))
         self.size_combo.blockSignals(True)
         self.size_combo.setCurrentIndex(cur)
         self.size_combo.blockSignals(False)
+        self.btn_fill.setIcon(icons.icon("fill", "#8FA6FF" if self.canvas.fill else "#C7D1E6", 18))
 
     def _sync_color_buttons(self) -> None:
         current = QColor(self.canvas.color).name().lower()
@@ -1730,7 +2144,108 @@ class EditorWindow(QWidget):
         if btn is not None:
             btn.setChecked(True)
         self.canvas.set_tool(tool)
+        if tool == "crop" and self.canvas.crop_ratio:
+            self.canvas.set_crop_ratio(self.canvas.crop_ratio)  # propone ya una zona
         self._sync_style()  # algunas herramientas tienen su propio color
+        self._sync_crop_bar()
+
+    # --- duplicar y ordenar ---------------------------------------------------------
+    def contextMenuEvent(self, event) -> None:  # noqa: N802
+        """Clic derecho en una anotación."""
+        canvas = self.canvas
+        pos = QPointF(canvas.mapFrom(self, event.pos()))
+        if canvas.tool is not None or canvas.is_editing_text() or not canvas.rect().toRectF().contains(pos):
+            return
+        canvas.select(canvas._select_target(*canvas._to_image(pos)))
+        if canvas._sel is None:
+            return
+        menu = QMenu(self)
+        menu.addAction("Duplicar\tCtrl+D", canvas.duplicate_selected)
+        menu.addSeparator()
+        for where, name in (("front", "Traer al frente\tCtrl+Mayús+RePág"), ("up", "Subir\tCtrl+RePág"),
+                            ("down", "Bajar\tCtrl+AvPág"), ("back", "Enviar al fondo\tCtrl+Mayús+AvPág")):
+            menu.addAction(name, lambda w=where: canvas.reorder_selected(w))
+        menu.addSeparator()
+        menu.addAction("Eliminar\tSupr", canvas.delete_selected)
+        menu.exec(event.globalPos())
+        menu.deleteLater()
+
+    # --- relleno, girar e imágenes encima -----------------------------------------
+    def _show_fill_menu(self) -> None:
+        menu = QMenu(self)
+        current = self.canvas.fill
+        known = [value for value, _name in FILLS]
+        for value, name in FILLS:
+            act = menu.addAction(name, lambda v=value: self._set_fill(v))
+            act.setCheckable(True)
+            act.setChecked(value == current)
+        act = menu.addAction("Otro color…", self._pick_fill)
+        act.setCheckable(True)
+        act.setChecked(current not in known)
+        menu.exec(self.btn_fill.mapToGlobal(self.btn_fill.rect().bottomLeft()))
+        menu.deleteLater()
+
+    def _pick_fill(self) -> None:
+        current = self.canvas.fill
+        col = QColorDialog.getColor(QColor(current if current.startswith("#") else self.canvas.color), self, "Color del relleno")
+        if col.isValid():
+            self._set_fill(col.name())
+
+    def _set_fill(self, fill: str) -> None:
+        self.canvas.set_fill(fill)
+        selected = self.canvas._sel
+        if fill and self.canvas.tool not in FILL_TYPES and (selected is None or selected["type"] not in FILL_TYPES):
+            self._select_tool("rect")  # como al elegir un color: ya se puede dibujar
+        self._sync_style()
+
+    def _show_picture_menu(self) -> None:
+        menu = QMenu(self)
+        for how, name, icon_name in (("right", "Girar a la derecha\tCtrl+R", "redo"), ("left", "Girar a la izquierda\tCtrl+Mayús+R", "undo"),
+                                     ("horizontal", "Voltear en horizontal\tCtrl+H", "flip"), ("vertical", "Voltear en vertical", "flip_v")):
+            menu.addAction(icons.icon(icon_name, "#DCE3F5", 16), name, lambda h=how: self._turn(h))
+        menu.addSeparator()
+        menu.addAction(icons.icon("folder", "#DCE3F5", 16), "Poner otra imagen encima…", self._insert_picture)
+        menu.addAction(icons.icon("copy", "#DCE3F5", 16), "Pegar imagen\tCtrl+V", self._paste_picture)
+        menu.exec(self.btn_picture.mapToGlobal(self.btn_picture.rect().bottomLeft()))
+        menu.deleteLater()
+
+    def _turn(self, how: str) -> None:
+        self._select_tool(None)
+        self.canvas.turn(how)
+
+    def _add_picture(self, picture: QImage | None, center: QPointF | None = None, missing: str = "") -> None:
+        if picture is None or picture.isNull():
+            self._show_flash(missing or "No se pudo leer la imagen", 3000)
+            return
+        self._select_tool(None)
+        if center is None:  # en el centro de lo que se ve
+            view = self.scroll.viewport()
+            center = QPointF(*self.canvas._to_image(QPointF(self.canvas.mapFrom(view, view.rect().center()))))
+        try:
+            self.canvas.add_picture(picture, center)
+        except OSError as exc:
+            self._show_flash(str(exc), 3000)
+            return
+        self._show_flash("Arrástrala para moverla y tira de una esquina para cambiar su tamaño", 3000)
+
+    def _insert_picture(self) -> None:
+        path, _filter = QFileDialog.getOpenFileName(self, "Poner otra imagen encima", os.path.dirname(self.path), PICTURE_FILTER)
+        if path:
+            reader = QImageReader(path)
+            reader.setAutoTransform(True)
+            self._add_picture(reader.read())
+
+    def _paste_picture(self) -> None:
+        self._add_picture(picture_from_mime(QApplication.clipboard().mimeData()), missing="No hay ninguna imagen copiada")
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasUrls() or event.mimeData().hasImage():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        pos = QPointF(self.canvas.mapFrom(self, event.position().toPoint()))
+        self._add_picture(picture_from_mime(event.mimeData()), QPointF(*self.canvas._to_image(pos)))
+        event.acceptProposedAction()
 
     # --- zoom -----------------------------------------------------------------
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
@@ -1794,6 +2309,7 @@ class EditorWindow(QWidget):
         self._dirty = True
         self.btn_undo.setEnabled(self.canvas.can_undo())
         self.btn_redo.setEnabled(self.canvas.can_redo())
+        self._sync_cover_bar()
 
     # --- acciones ---------------------------------------------------------------
     def _show_flash(self, text: str, ms: int = 1800) -> None:
@@ -1833,7 +2349,8 @@ class EditorWindow(QWidget):
         """Lee la imagen tal como se ve ahora, sin bloquear la ventana."""
         self.canvas.finish_text()
         image = self.canvas.image
-        pil = qimage_to_pil(render_flat(image, self.canvas.annotations))
+        # Sin el foco: lo oscurecido se lee peor
+        pil = qimage_to_pil(render_flat(image, [a for a in self.canvas.annotations if a["type"] != "spot"]))
 
         readers = self.btn_ocr, self.btn_qr, self.btn_hide
 
@@ -2004,6 +2521,22 @@ class EditorWindow(QWidget):
         if event.key() == Qt.Key.Key_C and (mods & Qt.KeyboardModifier.ControlModifier):
             self._copy()
             return
+        if event.key() == Qt.Key.Key_V and (mods & Qt.KeyboardModifier.ControlModifier):
+            self._paste_picture()
+            return
+        if event.key() == Qt.Key.Key_R and (mods & Qt.KeyboardModifier.ControlModifier):
+            self._turn("left" if mods & Qt.KeyboardModifier.ShiftModifier else "right")
+            return
+        if event.key() == Qt.Key.Key_H and (mods & Qt.KeyboardModifier.ControlModifier):
+            self._turn("horizontal")
+            return
+        if event.key() == Qt.Key.Key_D and (mods & Qt.KeyboardModifier.ControlModifier):
+            self.canvas.duplicate_selected()
+            return
+        if event.key() in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown) and (mods & Qt.KeyboardModifier.ControlModifier):
+            up, whole = event.key() == Qt.Key.Key_PageUp, bool(mods & Qt.KeyboardModifier.ShiftModifier)
+            self.canvas.reorder_selected(("front" if whole else "up") if up else ("back" if whole else "down"))
+            return
         if self.canvas.tool == "crop":
             if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 if self.canvas.crop_sel is not None:
@@ -2026,6 +2559,7 @@ class EditorWindow(QWidget):
                 Qt.Key.Key_L: "pen", Qt.Key.Key_T: "text", Qt.Key.Key_B: "bubble", Qt.Key.Key_C: "textbox",
                 Qt.Key.Key_X: "crop", Qt.Key.Key_M: "marker", Qt.Key.Key_E: "eraser",
                 Qt.Key.Key_P: "pixelate", Qt.Key.Key_N: "step", Qt.Key.Key_S: "redact",
+                Qt.Key.Key_I: "line", Qt.Key.Key_K: "spot", Qt.Key.Key_D: "blur",
             }
             if event.key() in tool_keys:
                 self._select_tool(tool_keys[event.key()])

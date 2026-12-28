@@ -202,6 +202,22 @@ def _draw(name: str, p: QPainter) -> None:
     elif name == "arrow":
         p.drawPath(_poly([(5, 19), (19, 5)]))
         p.drawPath(_poly([(11, 5), (19, 5), (19, 13)]))
+    elif name == "line":
+        p.drawPath(_poly([(4.5, 19.5), (19.5, 4.5)]))
+    elif name == "spot":
+        p.drawPath(_circle(12, 12, 4.2))
+        for x1, y1, x2, y2 in ((12, 2.8, 12, 5), (12, 19, 12, 21.2), (2.8, 12, 5, 12), (19, 12, 21.2, 12),
+                               (5.5, 5.5, 7, 7), (17, 17, 18.5, 18.5), (18.5, 5.5, 17, 7), (7, 17, 5.5, 18.5)):
+            p.drawPath(_poly([(x1, y1), (x2, y2)]))
+    elif name == "fill":
+        p.drawPath(_rr(3.5, 3.5, 17, 17, 2.5))
+        p.fillPath(_rr(7, 7, 10, 10, 1), p.pen().color())
+    elif name == "flip":
+        p.drawPath(_poly([(9, 5), (9, 19), (3, 19)], close=True))
+        p.drawPath(_poly([(15, 5), (15, 19), (21, 19)], close=True))
+    elif name == "flip_v":
+        p.drawPath(_poly([(5, 9), (19, 9), (19, 3)], close=True))
+        p.drawPath(_poly([(5, 15), (19, 15), (19, 21)], close=True))
     elif name == "pen":
         p.drawPath(_poly([(4, 20), (4.8, 16), (16.5, 4.3), (19.7, 7.5), (8, 19.2)], close=True))
         p.drawPath(_poly([(14.5, 6.3), (17.7, 9.5)]))
@@ -221,6 +237,19 @@ def _draw(name: str, p: QPainter) -> None:
         col = p.pen().color()
         for cx, cy in ((3.5, 3.5), (14.9, 3.5), (9.2, 9.2), (3.5, 14.9), (14.9, 14.9)):
             p.fillRect(QRectF(cx, cy, 5.6, 5.6), col)
+    elif name == "blur":
+        q = QPainterPath()
+        q.moveTo(12, 3.5)
+        q.cubicTo(16, 8.5, 18.5, 11.5, 18.5, 14.5)
+        q.cubicTo(18.5, 18.3, 15.6, 20.8, 12, 20.8)
+        q.cubicTo(8.4, 20.8, 5.5, 18.3, 5.5, 14.5)
+        q.cubicTo(5.5, 11.5, 8, 8.5, 12, 3.5)
+        p.drawPath(q)
+    elif name == "outside":
+        path = _rr(3, 3, 18, 18, 2)
+        path.addPath(_rr(8, 8, 8, 8, 1))
+        path.setFillRule(Qt.FillRule.OddEvenFill)
+        p.fillPath(path, p.pen().color())
     elif name == "redact":
         path = _rr(3, 7, 18, 10, 1.5)
         p.fillPath(path, p.pen().color())

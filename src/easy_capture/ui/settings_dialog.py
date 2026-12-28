@@ -144,6 +144,16 @@ class SettingsDialog(QDialog):
         grid.addWidget(self.sw_sound, 0, 1)
         grid.addWidget(self.sw_allmon, 1, 0)
         grid.addWidget(self.sw_toast, 1, 1)
+        self.sw_cursor = ToggleRow("Incluir el puntero del ratón", False)
+        self.sw_cursor.setToolTip("En pantalla completa, región, forma libre y ventana activa. "
+                                  "En los vídeos sale siempre y en las capturas con scroll, nunca.")
+        self.sw_adjust = ToggleRow("Ajustar la región antes de guardar", True)
+        self.sw_adjust.setToolTip("Permite moverla, cambiar su tamaño y elegir entre copiar, guardar o editar. "
+                                  "Si está desactivado, se captura al soltar el ratón.")
+        self.sw_loupe = ToggleRow("Lupa al elegir la región", True)
+        grid.addWidget(self.sw_cursor, 2, 0)
+        grid.addWidget(self.sw_adjust, 2, 1)
+        grid.addWidget(self.sw_loupe, 3, 0)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         lay.addLayout(grid)
@@ -237,6 +247,9 @@ class SettingsDialog(QDialog):
         self.sw_sound.setChecked(s.play_sound)
         self.sw_allmon.setChecked(s.all_monitors)
         self.sw_toast.setChecked(s.show_toast)
+        self.sw_cursor.setChecked(s.include_cursor)
+        self.sw_adjust.setChecked(s.region_adjust)
+        self.sw_loupe.setChecked(s.region_loupe)
         self.sw_hotkeys.setChecked(s.hotkeys_enabled)
         self.sw_hide_auto.setChecked(s.hide_auto)
         for kind, switch in self.hide_switches.items():
@@ -328,6 +341,9 @@ class SettingsDialog(QDialog):
             play_sound=self.sw_sound.isChecked(),
             all_monitors=self.sw_allmon.isChecked(),
             show_toast=self.sw_toast.isChecked(),
+            include_cursor=self.sw_cursor.isChecked(),
+            region_adjust=self.sw_adjust.isChecked(),
+            region_loupe=self.sw_loupe.isChecked(),
             hide_auto=self.sw_hide_auto.isChecked(),
             hide_skip=[kind for kind, switch in self.hide_switches.items() if not switch.isChecked()],
             hide_words=[w.strip() for w in self.hide_words_edit.text().split(",") if w.strip()],

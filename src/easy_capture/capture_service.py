@@ -34,6 +34,7 @@ class CaptureOutcome:
     thumb: str = ""  # miniatura aparte (vídeos)
     duration: float = 0.0
     elapsed: float = 0.0
+    action: str = "save"  # save | copy (solo al portapapeles, sin archivo: path vacío) | edit
 
     @property
     def filename(self) -> str:
@@ -133,11 +134,22 @@ def _finalize(
     url: str = "",
     title: str = "",
     method: str = "",
+    copy_only: bool = False,
     log=None,
 ) -> CaptureOutcome:
     t0 = time.perf_counter()
     label = config.KIND_LABELS.get(kind, "Captura")
     image, hint, hide_warning = _hide_sensitive(image, settings, log)
+    if copy_only:
+        try:
+            copied = winapi.set_clipboard_image(image)
+        except Exception:
+            copied = False
+        if not copied:
+            return _fail(kind, "No se pudo copiar la captura al portapapeles.", "copy_failed",
+                         hint="Otra aplicación puede estar usándolo. Vuelve a intentarlo.")
+        return CaptureOutcome(ok=True, kind=kind, label=label, width=image.width, height=image.height, clip=True,
+                              warning=hide_warning, hint=hint, action="copy", elapsed=time.perf_counter() - t0)
     path, save_error, warning = _save_image(image, settings, kind, log=log)
     warning = " ".join(filter(None, (hide_warning, warning)))
     clip = False
@@ -169,7 +181,7 @@ def _finalize(
 def capture_fullscreen(settings: config.Settings, log=None) -> CaptureOutcome:
     """Captura todas las pantallas (o solo la del cursor según los ajustes)."""
     try:
-        shot = screen_capture.capture_desktop()
+        shot = screen_capture.capture_desktop(cursor=settings.include_cursor)
     except Exception as exc:
         return _fail("fullscreen", f"No se pudo capturar la pantalla: {exc}", "capture_failed")
     if settings.all_monitors:
@@ -180,13 +192,14 @@ def capture_fullscreen(settings: config.Settings, log=None) -> CaptureOutcome:
     return _finalize(image, "fullscreen", settings, log=log)
 
 
-def capture_region(settings: config.Settings, region: tuple[int, int, int, int], shot: DesktopShot) -> CaptureOutcome:
+def capture_region(settings: config.Settings, region: tuple[int, int, int, int], shot: DesktopShot, *,
+                   copy_only: bool = False) -> CaptureOutcome:
     """Recorta la región (coordenadas físicas globales) de una captura del escritorio."""
     l, t, r, b = (int(round(v)) for v in region)
     if r - l < 2 or b - t < 2:
         return _fail("region", "La región seleccionada es demasiado pequeña.", "region_too_small")
     image = shot.crop_physical((l, t, r, b))
-    return _finalize(image, "region", settings)
+    return _finalize(image, "region", settings, copy_only=copy_only)
 
 
 def cut_out(image: Image.Image, points: list[tuple[float, float]]) -> Image.Image:
@@ -204,14 +217,15 @@ def cut_out(image: Image.Image, points: list[tuple[float, float]]) -> Image.Imag
 
 
 def capture_freeform(
-    settings: config.Settings, region: tuple[int, int, int, int], points: list[tuple[float, float]], shot: DesktopShot
+    settings: config.Settings, region: tuple[int, int, int, int], points: list[tuple[float, float]], shot: DesktopShot,
+    *, copy_only: bool = False,
 ) -> CaptureOutcome:
     """Recorta un contorno dibujado a mano (coordenadas físicas globales)."""
     left, top, right, bottom = region
     if right - left < 2 or bottom - top < 2 or len(points) < 3:
         return _fail("freeform", "La forma dibujada es demasiado pequeña.", "region_too_small")
     image = shot.crop_physical(region)
-    return _finalize(cut_out(image, [(x - left, y - top) for x, y in points]), "freeform", settings)
+    return _finalize(cut_out(image, [(x - left, y - top) for x, y in points]), "freeform", settings, copy_only=copy_only)
 
 
 def capture_active_window(
@@ -227,7 +241,7 @@ def capture_active_window(
     hwnd, _pid = target
     title = winapi.get_window_title(hwnd)
     try:
-        shot = screen_capture.capture_desktop()
+        shot = screen_capture.capture_desktop(cursor=settings.include_cursor)
     except Exception as exc:
         return _fail("window", f"No se pudo capturar la pantalla: {exc}", "capture_failed")
     image = screen_capture.capture_window(shot, hwnd)
@@ -338,19 +352,26 @@ def capture_from_request(
     points: list[tuple[float, float]] | None = None,
     shot: DesktopShot | None = None,
     exclude_hwnds: set[int] | None = None,
+    action: str = "save",
     log=None,
 ) -> CaptureOutcome:
-    """Punto de entrada único para el controlador de la interfaz."""
+    """Punto de entrada único para el controlador de la interfaz.
+
+    `action`: qué se eligió en la selección; «copy» no guarda archivo."""
     if kind == "fullscreen":
         return capture_fullscreen(settings, log=log)
     if kind == "region":
         if region is None or shot is None:
             return _fail("region", "No se seleccionó ninguna región.", "region_too_small")
-        return capture_region(settings, region, shot)
+        out = capture_region(settings, region, shot, copy_only=action == "copy")
+        out.action = action
+        return out
     if kind == "freeform":
         if region is None or shot is None or not points:
             return _fail("freeform", "No se dibujó ninguna forma.", "region_too_small")
-        return capture_freeform(settings, region, points, shot)
+        out = capture_freeform(settings, region, points, shot, copy_only=action == "copy")
+        out.action = action
+        return out
     if kind == "window":
         return capture_active_window(settings, own_pids, exclude_hwnds, log=log)
     if kind in ("browser_page", "scroll"):
@@ -369,6 +390,20 @@ def join_captures(files: list[str], options: dict, settings: config.Settings, lo
         log and log("join failed", repr(exc))
         return _fail("joined", f"No se pudieron unir las capturas: {exc}", "join_failed")
     return _finalize(image, "joined", settings, log=log)
+
+
+def open_image(image: Image.Image, title: str, settings: config.Settings, log=None) -> CaptureOutcome:
+    """Guarda como una captura más una imagen de fuera, para editarla sin tocar la original."""
+    path, error, warning = _save_image(image, settings, "opened", log=log)
+    if not path:
+        return _fail("opened", error, "save_failed")
+    outcome = CaptureOutcome(ok=True, kind="opened", label=config.KIND_LABELS["opened"], path=path,
+                             width=image.width, height=image.height, title=title, warning=warning, action="edit")
+    try:
+        config.add_history_entry(outcome.to_history())
+    except Exception:
+        pass
+    return outcome
 
 
 def finalize_video(result) -> CaptureOutcome:

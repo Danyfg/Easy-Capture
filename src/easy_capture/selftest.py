@@ -63,13 +63,18 @@ def run_selftest() -> int:
     try:
         from . import screen_capture
 
-        shot = screen_capture.capture_desktop()
+        shot = screen_capture.capture_desktop(cursor=True)
         if shot.image.width > 0 and shot.image.height > 0:
             good("Captura de pantalla (GDI)", f"escritorio virtual {shot.image.width}×{shot.image.height}")
         else:
             bad("Captura de pantalla (GDI)", "imagen vacía")
     except Exception as exc:
         bad("Captura de pantalla (GDI)", repr(exc))
+
+    try:
+        good("Ventanas bajo el ratón", f"{len(winapi.window_layers())} a la vista")
+    except Exception as exc:
+        bad("Ventanas bajo el ratón", repr(exc))
 
     # 4) Portapapeles (copia y lectura de una imagen pequeña)
     try:
@@ -258,6 +263,36 @@ def run_selftest() -> int:
             bad("Fondos y unión de capturas", f"tamaños inesperados: {framed.size()}, {joined.size}")
     except Exception as exc:
         bad("Fondos y unión de capturas", repr(exc))
+
+    # HDR: conversión de color y estado de los monitores
+    try:
+        import struct
+
+        from . import hdr
+
+        pixel = hdr.to_sdr(struct.pack("<4e", 2.5, 0.0, 2.5, 1.0) * 4, 2, 2, 16, 200.0).getpixel((1, 1))
+        active = len(hdr.white_levels())
+        if pixel == (255, 0, 255):
+            good("Pantallas HDR", f"{active} con HDR activo")
+        else:
+            bad("Pantallas HDR", f"color inesperado: {pixel}")
+    except Exception as exc:
+        bad("Pantallas HDR", repr(exc))
+
+    # 10) Abrir y pegar imágenes en el editor
+    try:
+        from PySide6.QtGui import QImageReader
+
+        from .ui import editor
+
+        missing = {"jpg", "png", "webp", "bmp", "gif", "tiff"} - {bytes(f).decode() for f in QImageReader.supportedImageFormats()}
+        copy = editor.picture_image(editor.picture_data(sample))
+        if missing or copy.size() != sample.size():
+            bad("Imágenes en el editor", f"no se pueden abrir: {', '.join(sorted(missing)) or 'imágenes pegadas'}")
+        else:
+            good("Imágenes en el editor")
+    except Exception as exc:
+        bad("Imágenes en el editor", repr(exc))
 
     print()
     print("Resultado:", "todo correcto." if ok else "se encontraron problemas (revisa las líneas [FALLO]).")

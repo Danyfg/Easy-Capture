@@ -87,6 +87,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.app = app
         self._loading = False
+        self.setAcceptDrops(True)
         self.setWindowTitle("Easy Capture")
         self.setMinimumSize(1040, 600)
         self.resize(1040, 610)
@@ -224,6 +225,10 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         self.recent_count = make_label("", "dim", self)
         row.addWidget(self.recent_count)
+        self.btn_image = make_button("Abrir imagen…", "linkBtn", "image", "#8FA6FF", 14, self)
+        self.btn_image.setToolTip("Editar cualquier imagen del equipo. También puedes arrastrarla a esta ventana")
+        self.btn_image.clicked.connect(self.app.open_image)
+        row.addWidget(self.btn_image)
         self.btn_join = make_button("Unir capturas…", "linkBtn", "join", "#8FA6FF", 14, self)
         self.btn_join.setToolTip("Juntar varias capturas en una sola imagen")
         self.btn_join.clicked.connect(lambda: self.app.join_captures())
@@ -341,6 +346,16 @@ class MainWindow(QMainWindow):
         self.recent_count.setText(f"{len(items)} guardada{'s' if len(items) != 1 else ''}" if items else "")
 
     # --- ventana ---------------------------------------------------------------
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if any(url.isLocalFile() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        files = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        event.acceptProposedAction()
+        for path in files[:5]:
+            self.app.open_image_file(path)
+
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         try:

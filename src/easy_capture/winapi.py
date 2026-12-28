@@ -37,6 +37,10 @@ user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 user32.GetWindowTextLengthW.argtypes = [wt.HWND]
 user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 user32.IsWindowVisible.argtypes = [wt.HWND]
+user32.EnumWindows.argtypes = [WNDENUMPROC, wt.LPARAM]
+user32.EnumChildWindows.argtypes = [wt.HWND, WNDENUMPROC, wt.LPARAM]
+user32.GetLayeredWindowAttributes.argtypes = [
+    wt.HWND, ctypes.POINTER(wt.DWORD), ctypes.POINTER(ctypes.c_ubyte), ctypes.POINTER(wt.DWORD)]
 user32.IsWindow.argtypes = [wt.HWND]
 user32.IsIconic.argtypes = [wt.HWND]
 user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
@@ -63,7 +67,9 @@ shell32.SHGetKnownFolderPath.argtypes = [ctypes.c_void_p, wt.DWORD, wt.HANDLE, c
 
 GWL_STYLE = -16
 GWL_EXSTYLE = -20
+WS_EX_TRANSPARENT = 0x00000020
 WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_LAYERED = 0x00080000
 WS_EX_APPWINDOW = 0x00040000
 GA_ROOT = 2
 SW_RESTORE = 9
@@ -294,6 +300,48 @@ def find_target_window(exclude_pids: set[int], exclude_hwnds: set[int] | None = 
             return (hwnd, get_window_pid(hwnd))
         hwnd = user32.GetWindow(hwnd, 2)  # GW_HWNDNEXT
     return None
+
+
+def _is_see_through(hwnd: int) -> bool:
+    """Capas invisibles que algunos programas dejan encima de todo (controladores gráficos, juegos...)."""
+    style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & 0xFFFFFFFF
+    if style & WS_EX_TRANSPARENT:
+        return True
+    alpha, flags = ctypes.c_ubyte(255), wt.DWORD(0)
+    return bool(style & WS_EX_LAYERED and user32.GetLayeredWindowAttributes(
+        hwnd, None, ctypes.byref(alpha), ctypes.byref(flags)) and flags.value & 2 and alpha.value == 0)
+
+
+def window_layers() -> list[tuple[tuple[int, int, int, int], list[tuple[int, int, int, int]]]]:
+    """Ventanas que se ven, de delante atrás, cada una con sus paneles: [(rectángulo, [paneles])]."""
+    found: list[int] = []
+
+    def add_window(hwnd, _):
+        if is_window_visible(hwnd) and not user32.IsIconic(hwnd) \
+                and get_class_name(hwnd).lower() not in ("progman", "workerw", "sysshadow", "foregroundstaging") \
+                and not is_window_cloaked(hwnd) and not _is_see_through(hwnd):
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(add_window), 0)
+    layers = []
+    for hwnd in found:
+        rect = get_window_rect(hwnd)
+        if not rect or rect[2] - rect[0] < 8 or rect[3] - rect[1] < 8:
+            continue
+        panes: list[tuple[int, int, int, int]] = []
+
+        def add_pane(child, _, rect=rect, panes=panes):
+            r = wt.RECT()
+            if is_window_visible(child) and user32.GetWindowRect(child, ctypes.byref(r)):
+                box = max(r.left, rect[0]), max(r.top, rect[1]), min(r.right, rect[2]), min(r.bottom, rect[3])
+                if box[2] - box[0] >= 16 and box[3] - box[1] >= 16 and box != rect and box not in panes:
+                    panes.append(box)
+            return True
+
+        user32.EnumChildWindows(hwnd, WNDENUMPROC(add_pane), 0)
+        layers.append((rect, panes))
+    return layers
 
 
 def find_app_window_for_pid(pid: int) -> int | None:
