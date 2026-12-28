@@ -153,6 +153,7 @@ Easy-Capture/
 ├─ requirements.txt           Dependencias de ejecución
 ├─ requirements-dev.txt       Dependencias para compilar (PyInstaller)
 ├─ assets/                    icon.ico, icon.png, shutter.wav
+├─ design/logo/               Propuestas de icono (la A es la actual), el anterior y cómo se dibujan
 ├─ tools/
 │  ├─ make_assets.py          Genera el icono y el sonido
 │  └─ version_info.txt        Metadatos de versión del .exe

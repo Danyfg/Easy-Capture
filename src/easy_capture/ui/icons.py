@@ -399,7 +399,7 @@ def app_logo(size: int = 64, dpr: float = 2.0) -> QPixmap:
     p.drawPath(_poly([(42, 72), (30, 72), (30, 60)]))
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor("white"))
-    p.drawRoundedRect(QRectF(40, 38, 20, 24), 4, 4)
+    p.drawPath(_poly([(54, 32), (37, 53), (48, 53), (45, 69), (63, 46), (52, 46)], close=True))
     p.end()
     pm.setDevicePixelRatio(dpr)
     return pm

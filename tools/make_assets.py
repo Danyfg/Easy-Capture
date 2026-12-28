@@ -8,91 +8,25 @@ import math
 import os
 import random
 import struct
+import sys
 import wave
-
-from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "assets")
 
-C1 = (93, 124, 255)   # #5D7CFF
-C2 = (139, 92, 246)   # #8B5CF6
-
-
-def _lerp(a, b, t):
-    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
-
-
-def make_logo_png(size: int = 1024) -> Image.Image:
-    S = size
-    # Fondo con degradado diagonal dentro de una máscara redondeada
-    grad = Image.new("RGB", (S, S))
-    px = grad.load()
-    for y in range(S):
-        for x in range(S):
-            t = (x + y) / (2.0 * (S - 1))
-            # pequeño realce diagonal
-            t = max(0.0, min(1.0, t * 1.05))
-            px[x, y] = _lerp(C1, C2, t)
-    mask = Image.new("L", (S, S), 0)
-    md = ImageDraw.Draw(mask)
-    md.rounded_rectangle([0, 0, S - 1, S - 1], radius=int(S * 0.225), fill=255)
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    img.paste(grad, (0, 0), mask)
-
-    # Brillo suave en la esquina superior izquierda
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse([-S * 0.25, -S * 0.35, S * 0.75, S * 0.55], fill=(255, 255, 255, 46))
-    glow = glow.filter(ImageFilter.GaussianBlur(S * 0.09))
-    glow.putalpha(Image.composite(glow.getchannel("A"), Image.new("L", (S, S), 0), mask))
-    img = Image.alpha_composite(img, glow)
-
-    d = ImageDraw.Draw(img)
-
-    def rr(x0, y0, x1, y1, r, fill):
-        d.rounded_rectangle([x0 * S, y0 * S, x1 * S, y1 * S], radius=r * S, fill=fill)
-
-    WHITE = (255, 255, 255, 255)
-
-    # Marco de captura (cuatro esquinas en L con uniones y extremos redondeados)
-    inset, arm, stroke = 0.20, 0.165, 0.074
-    lo, hi = inset, 1.0 - inset
-    w = int(round(stroke * S))
-    r = w / 2.0
-    for (cx, cy, dx, dy) in (
-        (lo, lo, 1, 1), (hi, lo, -1, 1), (lo, hi, 1, -1), (hi, hi, -1, -1),
-    ):
-        a = ((cx + dx * arm) * S, cy * S)
-        b = (cx * S, cy * S)
-        c = (cx * S, (cy + dy * arm) * S)
-        d.line([a, b, c], fill=WHITE, width=w, joint="curve")
-        for px_, py_ in (a, c):
-            d.ellipse([px_ - r, py_ - r, px_ + r, py_ + r], fill=WHITE)
-
-    # Documento central (página) con renglones
-    rr(0.405, 0.325, 0.595, 0.675, 0.034, WHITE)
-    line_color = (104, 108, 246, 255)
-    for y, ww in ((0.405, 0.112), (0.470, 0.112), (0.535, 0.112), (0.600, 0.066)):
-        rr(0.445, y - 0.014, 0.445 + ww, y + 0.014, 0.014, line_color)
-
-    # Recorte final con la máscara redondeada (por si algo se salió)
-    final = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    final.paste(img, (0, 0), mask)
-    return final
+LOGO = "a"  # opción elegida de design/logo (a, b, c o d)
+SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
 def make_icon():
+    sys.path.insert(0, os.path.join(ROOT, "design", "logo"))
+    from draw import render
+
     os.makedirs(ASSETS, exist_ok=True)
-    base = make_logo_png(1024)
-    png = base.resize((256, 256), Image.Resampling.LANCZOS)
-    png.save(os.path.join(ASSETS, "icon.png"))
-    ico = base.resize((256, 256), Image.Resampling.LANCZOS)
-    ico.save(
-        os.path.join(ASSETS, "icon.ico"),
-        format="ICO",
-        sizes=[(16, 16), (20, 20), (24, 24), (32, 32), (40, 40), (48, 48), (64, 64), (128, 128), (256, 256)],
-    )
+    # Cada tamaño se dibuja aparte: los pequeños llevan trazos más gruesos
+    images = [render(LOGO, n) for n in SIZES]
+    images[-1].save(os.path.join(ASSETS, "icon.png"))
+    images[-1].save(os.path.join(ASSETS, "icon.ico"), format="ICO", sizes=[(n, n) for n in SIZES], append_images=images[:-1])
     print("iconos generados en", ASSETS)
 
 
