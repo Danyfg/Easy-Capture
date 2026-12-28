@@ -34,347 +34,294 @@ def _circle(cx: float, cy: float, r: float) -> QPainterPath:
 
 def _draw(name: str, p: QPainter) -> None:
     """Dibuja el icono `name` en una cuadrícula de 24×24."""
-    if name == "page":
-        p.drawPath(_poly([(6.5, 3), (14, 3), (18.5, 7.5), (18.5, 21), (6.5, 21)], close=True))
-        p.drawPath(_poly([(14, 3), (14, 7.5), (18.5, 7.5)]))
-        p.drawPath(_poly([(9.5, 12), (15.5, 12)]))
-        p.drawPath(_poly([(9.5, 15.8), (15.5, 15.8)]))
-        p.drawPath(_poly([(9.5, 9.2), (11.5, 9.2)]))
-    elif name == "screen":
-        p.drawPath(_rr(3, 4.5, 18, 12, 2))
-        p.drawPath(_poly([(8.5, 20.3), (15.5, 20.3)]))
-        p.drawPath(_poly([(12, 16.5), (12, 20.3)]))
-    elif name == "region":
-        p.drawPath(_poly([(7.5, 3), (7.5, 16.5), (21, 16.5)]))
-        p.drawPath(_poly([(3, 7.5), (16.5, 7.5), (16.5, 21)]))
-        p.drawPath(_poly([(12, 11), (12, 13)]))
-        p.drawPath(_poly([(11, 12), (13, 12)]))
-    elif name == "crop":
-        p.drawPath(_poly([(7.5, 3), (7.5, 16.5), (21, 16.5)]))
-        p.drawPath(_poly([(3, 7.5), (16.5, 7.5), (16.5, 21)]))
-    elif name == "window":
-        p.drawPath(_rr(3, 4.5, 18, 15, 2.2))
-        p.drawPath(_poly([(3, 9.2), (21, 9.2)]))
-        col = p.pen().color()
-        p.save()
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(col)
-        for cx in (6.4, 8.9):
-            p.drawEllipse(QPointF(cx, 6.85), 0.75, 0.75)
-        p.restore()
-    elif name == "settings":
-        p.drawPath(_circle(12, 12, 3.1))
-        p.drawPath(_circle(12, 12, 6.9))
-        for i in range(8):
-            ang = math.radians(i * 45 + 22.5)
-            p.drawPath(
-                _poly(
-                    [
-                        (12 + 6.9 * math.cos(ang), 12 + 6.9 * math.sin(ang)),
-                        (12 + 9.4 * math.cos(ang), 12 + 9.4 * math.sin(ang)),
-                    ]
-                )
-            )
-    elif name == "folder":
-        path = QPainterPath()
-        path.moveTo(3, 18.5)
-        path.lineTo(3, 7)
-        path.quadTo(3, 5.5, 4.5, 5.5)
-        path.lineTo(9, 5.5)
-        path.lineTo(11.2, 8.2)
-        path.lineTo(19.5, 8.2)
-        path.quadTo(21, 8.2, 21, 9.7)
-        path.lineTo(21, 18.5)
-        path.quadTo(21, 20, 19.5, 20)
-        path.lineTo(4.5, 20)
-        path.quadTo(3, 20, 3, 18.5)
-        path.closeSubpath()
-        p.drawPath(path)
-    elif name == "copy":
-        p.drawPath(_rr(9, 9, 11.5, 11.5, 2.2))
-        p.drawPath(_poly([(5.5, 15), (5.5, 6.5)]))
+    # Cada tramo indica su extremo y, en las curvas, los puntos de control.
+    color = p.pen().color()
+
+    def trazo(inicio, *tramos, cerrar=False, solido=False):
         q = QPainterPath()
-        q.moveTo(5.5, 6.5)
-        q.quadTo(5.5, 4.5, 7.5, 4.5)
-        q.lineTo(16, 4.5)
-        p.drawPath(q)
-    elif name == "open":
-        p.drawPath(_poly([(13.5, 4.5), (19.5, 4.5), (19.5, 10.5)]))
-        p.drawPath(_poly([(19.5, 4.5), (11, 13)]))
-        q = QPainterPath()
-        q.moveTo(17.5, 13.5)
-        q.lineTo(17.5, 19)
-        q.quadTo(17.5, 20.5, 16, 20.5)
-        q.lineTo(5, 20.5)
-        q.quadTo(3.5, 20.5, 3.5, 19)
-        q.lineTo(3.5, 8)
-        q.quadTo(3.5, 6.5, 5, 6.5)
-        q.lineTo(10.5, 6.5)
-        p.drawPath(q)
-    elif name == "trash":
-        p.drawPath(_poly([(4, 7), (20, 7)]))
-        p.drawPath(_poly([(9.5, 7), (9.5, 4.5), (14.5, 4.5), (14.5, 7)]))
-        q = QPainterPath()
-        q.moveTo(6.2, 7)
-        q.lineTo(7.1, 19.3)
-        q.quadTo(7.2, 20.5, 8.4, 20.5)
-        q.lineTo(15.6, 20.5)
-        q.quadTo(16.8, 20.5, 16.9, 19.3)
-        q.lineTo(17.8, 7)
-        p.drawPath(q)
-        p.drawPath(_poly([(10.2, 11), (10.2, 16.5)]))
-        p.drawPath(_poly([(13.8, 11), (13.8, 16.5)]))
-    elif name == "globe":
-        p.drawPath(_circle(12, 12, 8.8))
-        p.save()
-        p.translate(12, 12)
-        p.scale(0.45, 1.0)
-        p.drawPath(_circle(0, 0, 8.8))
-        p.restore()
-        p.drawPath(_poly([(3.2, 12), (20.8, 12)]))
-        p.drawPath(_poly([(5, 7.6), (19, 7.6)]))
-        p.drawPath(_poly([(5, 16.4), (19, 16.4)]))
-    elif name == "bolt":
-        p.drawPath(_poly([(13, 2.8), (5.2, 13.5), (11, 13.5), (10.2, 21.2), (18.8, 10.2), (13, 10.2)], close=True))
-    elif name == "camera":
-        q = QPainterPath()
-        q.moveTo(4, 8.3)
-        q.lineTo(7.2, 8.3)
-        q.lineTo(8.8, 5.6)
-        q.lineTo(15.2, 5.6)
-        q.lineTo(16.8, 8.3)
-        q.lineTo(20, 8.3)
-        q.quadTo(21.5, 8.3, 21.5, 9.8)
-        q.lineTo(21.5, 18.2)
-        q.quadTo(21.5, 19.7, 20, 19.7)
-        q.lineTo(4, 19.7)
-        q.quadTo(2.5, 19.7, 2.5, 18.2)
-        q.lineTo(2.5, 9.8)
-        q.quadTo(2.5, 8.3, 4, 8.3)
-        q.closeSubpath()
-        p.drawPath(q)
-        p.drawPath(_circle(12, 13.8, 3.4))
-    elif name == "close":
-        p.drawPath(_poly([(6.5, 6.5), (17.5, 17.5)]))
-        p.drawPath(_poly([(17.5, 6.5), (6.5, 17.5)]))
-    elif name == "check":
-        p.drawPath(_poly([(5, 12.5), (10, 17.5), (19, 7.5)]))
-    elif name == "chevron-down":
-        p.drawPath(_poly([(6.5, 9.5), (12, 15), (17.5, 9.5)]))
-    elif name == "rect":
-        p.drawPath(_rr(4, 6.5, 16, 11, 1.8))
-    elif name == "ellipse":
-        q = QPainterPath()
-        q.addEllipse(QRectF(3.5, 5.5, 17, 13))
-        p.drawPath(q)
-    elif name == "text":
-        p.drawPath(_poly([(5.5, 7), (5.5, 4.5), (18.5, 4.5), (18.5, 7)]))
-        p.drawPath(_poly([(12, 4.5), (12, 19.5)]))
-        p.drawPath(_poly([(9, 19.5), (15, 19.5)]))
-    elif name == "bubble":
-        q = QPainterPath()
-        q.moveTo(7, 16)
-        q.lineTo(5.5, 20.5)
-        q.lineTo(11, 16)
-        q.lineTo(18, 16)
-        q.quadTo(20.5, 16, 20.5, 13.5)
-        q.lineTo(20.5, 6.5)
-        q.quadTo(20.5, 4, 18, 4)
-        q.lineTo(6, 4)
-        q.quadTo(3.5, 4, 3.5, 6.5)
-        q.lineTo(3.5, 13.5)
-        q.quadTo(3.5, 16, 6, 16)
-        q.closeSubpath()
-        p.drawPath(q)
-    elif name == "textbox":
-        p.drawPath(_rr(3, 5, 18, 14, 2.2))
-        p.drawPath(_poly([(7, 10), (17, 10)]))
-        p.drawPath(_poly([(7, 14), (13.5, 14)]))
-    elif name == "palette":
-        p.drawPath(_circle(12, 12, 8.6))
-        col = p.pen().color()
-        p.save()
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(col)
-        for cx, cy in ((8.3, 10), (12, 7.4), (15.7, 10), (15.2, 14.6)):
-            p.drawEllipse(QPointF(cx, cy), 1.25, 1.25)
-        p.restore()
-    elif name == "arrow":
-        p.drawPath(_poly([(5, 19), (19, 5)]))
-        p.drawPath(_poly([(11, 5), (19, 5), (19, 13)]))
-    elif name == "line":
-        p.drawPath(_poly([(4.5, 19.5), (19.5, 4.5)]))
-    elif name == "spot":
-        p.drawPath(_circle(12, 12, 4.2))
-        for x1, y1, x2, y2 in ((12, 2.8, 12, 5), (12, 19, 12, 21.2), (2.8, 12, 5, 12), (19, 12, 21.2, 12),
-                               (5.5, 5.5, 7, 7), (17, 17, 18.5, 18.5), (18.5, 5.5, 17, 7), (7, 17, 5.5, 18.5)):
-            p.drawPath(_poly([(x1, y1), (x2, y2)]))
-    elif name == "fill":
-        p.drawPath(_rr(3.5, 3.5, 17, 17, 2.5))
-        p.fillPath(_rr(7, 7, 10, 10, 1), p.pen().color())
-    elif name == "flip":
-        p.drawPath(_poly([(9, 5), (9, 19), (3, 19)], close=True))
-        p.drawPath(_poly([(15, 5), (15, 19), (21, 19)], close=True))
-    elif name == "flip_v":
-        p.drawPath(_poly([(5, 9), (19, 9), (19, 3)], close=True))
-        p.drawPath(_poly([(5, 15), (19, 15), (19, 21)], close=True))
-    elif name == "pen":
-        p.drawPath(_poly([(4, 20), (4.8, 16), (16.5, 4.3), (19.7, 7.5), (8, 19.2)], close=True))
-        p.drawPath(_poly([(14.5, 6.3), (17.7, 9.5)]))
-    elif name == "marker":
-        p.drawPath(_poly([(8.5, 12.5), (15.5, 3.5), (20.5, 7.5), (13.5, 16.5)], close=True))
-        p.drawPath(_poly([(8.5, 12.5), (7.8, 16.6), (9.8, 18.2), (13.5, 16.5)]))
-        p.drawPath(_poly([(3.5, 21), (14, 21)]))
-    elif name == "eraser":
-        p.drawPath(_poly([(3.8, 14), (13.5, 4.3), (20, 10.8), (11, 19.8), (9.2, 19.8)], close=True))
-        p.drawPath(_poly([(8.6, 9.2), (15.1, 15.7)]))
-        p.drawPath(_poly([(11, 19.8), (20.5, 19.8)]))
-    elif name == "cursor":
-        p.drawPath(_poly([(6, 3.5), (18.5, 12.2), (12.6, 13.2), (9.4, 18.8)], close=True))
-        p.drawPath(_poly([(12.6, 13.2), (16, 20)]))
-    elif name == "pixelate":
-        p.drawPath(_rr(3.5, 3.5, 17, 17, 1.5))
-        col = p.pen().color()
-        for cx, cy in ((3.5, 3.5), (14.9, 3.5), (9.2, 9.2), (3.5, 14.9), (14.9, 14.9)):
-            p.fillRect(QRectF(cx, cy, 5.6, 5.6), col)
-    elif name == "blur":
-        q = QPainterPath()
-        q.moveTo(12, 3.5)
-        q.cubicTo(16, 8.5, 18.5, 11.5, 18.5, 14.5)
-        q.cubicTo(18.5, 18.3, 15.6, 20.8, 12, 20.8)
-        q.cubicTo(8.4, 20.8, 5.5, 18.3, 5.5, 14.5)
-        q.cubicTo(5.5, 11.5, 8, 8.5, 12, 3.5)
-        p.drawPath(q)
-    elif name == "outside":
-        path = _rr(3, 3, 18, 18, 2)
-        path.addPath(_rr(8, 8, 8, 8, 1))
-        path.setFillRule(Qt.FillRule.OddEvenFill)
-        p.fillPath(path, p.pen().color())
-    elif name == "redact":
-        path = _rr(3, 7, 18, 10, 1.5)
-        p.fillPath(path, p.pen().color())
-        p.drawPath(path)
-    elif name == "redo":
-        p.save()
-        p.translate(24, 0)
-        p.scale(-1, 1)
-        _draw("undo", p)
-        p.restore()
-    elif name == "ocr":
-        for x, y, dx, dy in ((3.5, 3.5, 1, 1), (20.5, 3.5, -1, 1), (3.5, 20.5, 1, -1), (20.5, 20.5, -1, -1)):
-            p.drawPath(_poly([(x, y + 4 * dy), (x, y), (x + 4 * dx, y)]))
-        p.drawPath(_poly([(8, 9), (8, 8), (16, 8), (16, 9)]))
-        p.drawPath(_poly([(12, 8), (12, 16.5)]))
-    elif name == "qr":
-        for x, y in ((3.5, 3.5), (14, 3.5), (3.5, 14)):
-            p.drawPath(_rr(x, y, 6.5, 6.5, 1))
-        for x, y in ((14.5, 14.5), (20, 14.5), (17.2, 17.2), (14.5, 20), (20, 20)):
-            p.drawPath(_poly([(x, y), (x + 0.3, y)]))
-    elif name == "dropper":
-        p.drawPath(_poly([(12.5, 7.5), (4.5, 15.5), (3.5, 20.5), (8.5, 19.5), (16.5, 11.5)]))
-        p.drawPath(_poly([(10.8, 5.8), (18.2, 13.2)]))
-        p.drawPath(_poly([(14, 9), (17.5, 4.5), (19.5, 4.5), (19.5, 6.5), (15, 10)]))
-    elif name == "frame":
-        p.drawPath(_rr(3, 3, 18, 18, 3))
-        p.drawPath(_rr(7.5, 7.5, 9, 9, 2))
-    elif name == "pin":
-        p.drawPath(_poly([(9, 3.5), (15, 3.5), (14.5, 10), (17.5, 14), (6.5, 14), (9.5, 10)], close=True))
-        p.drawPath(_poly([(12, 14), (12, 21)]))
-    elif name == "join":
-        p.drawPath(_rr(4, 3, 16, 7.5, 1.5))
-        p.drawPath(_rr(4, 13.5, 16, 7.5, 1.5))
-    elif name == "shield":
-        q = QPainterPath()
-        q.moveTo(12, 3)
-        q.lineTo(19.5, 6)
-        q.cubicTo(19.8, 13, 17.5, 18, 12, 21)
-        q.cubicTo(6.5, 18, 4.2, 13, 4.5, 6)
-        q.closeSubpath()
-        p.drawPath(q)
-        p.drawPath(_poly([(8.8, 12), (11.2, 14.4), (15.4, 9.6)]))
-    elif name == "step":
-        p.drawEllipse(QRectF(3.2, 3.2, 17.6, 17.6))
-        p.drawPath(_poly([(10, 9.4), (12.6, 7.6), (12.6, 16.4)]))
-    elif name == "lasso":
-        q = QPainterPath()
-        q.moveTo(8, 17.5)
-        q.cubicTo(1.5, 15.5, 1.5, 6.5, 8.5, 5)
-        q.cubicTo(14, 3.6, 22, 5, 21, 10.5)
-        q.cubicTo(20.2, 15, 14, 14, 12.5, 17)
-        q.cubicTo(11.4, 19.6, 10, 18.4, 8, 17.5)
-        pen = p.pen()
-        pen.setDashPattern([2.6, 2.0])
-        p.setPen(pen)
-        p.drawPath(q)
-    elif name == "export":
-        p.drawPath(_poly([(12, 14.5), (12, 3.5)]))
-        p.drawPath(_poly([(7.8, 7.7), (12, 3.5), (16.2, 7.7)]))
-        p.drawPath(_poly([(4, 13.5), (4, 20), (20, 20), (20, 13.5)]))
-    elif name == "print":
-        p.drawPath(_poly([(7, 8.5), (7, 3.5), (17, 3.5), (17, 8.5)]))
-        p.drawPath(_poly([(7, 17), (3.5, 17), (3.5, 8.5), (20.5, 8.5), (20.5, 17), (17, 17)]))
-        p.drawPath(_poly([(7, 13.5), (17, 13.5), (17, 20.5), (7, 20.5)], close=True))
-    elif name == "video":
-        p.drawPath(_rr(2.8, 6, 12.7, 12, 2.4))
-        p.drawPath(_poly([(15.5, 10.6), (21, 7.4), (21, 16.6), (15.5, 13.4)], close=True))
-    elif name in ("play", "pause", "stop"):
-        col = p.pen().color()
-        if name == "play":
-            path = _poly([(7.5, 5), (19, 12), (7.5, 19)], close=True)
-        elif name == "stop":
-            path = _rr(6, 6, 12, 12, 1.5)
+        q.moveTo(*inicio)
+        for tramo in tramos:
+            if len(tramo) == 2:
+                q.lineTo(*tramo)
+            elif len(tramo) == 4:
+                q.quadTo(*tramo)
+            else:
+                q.cubicTo(*tramo)
+        if cerrar:
+            q.closeSubpath()
+        if solido:
+            p.fillPath(q, color)
         else:
-            path = _rr(6.5, 5, 3.6, 14, 1)
-            path.addPath(_rr(13.9, 5, 3.6, 14, 1))
-        p.fillPath(path, col)
-    elif name == "mic":
-        p.drawPath(_rr(9, 3, 6, 11, 3))
-        q = QPainterPath()
-        q.moveTo(5.8, 11)
-        q.arcTo(QRectF(5.8, 5.2, 12.4, 12.4), 180, 180)
-        p.drawPath(q)
-        p.drawPath(_poly([(12, 17.6), (12, 21)]))
-    elif name == "speaker":
-        p.drawPath(_poly([(3.5, 9.3), (7.2, 9.3), (12, 5), (12, 19), (7.2, 14.7), (3.5, 14.7)], close=True))
-        for r in (3.6, 7):
-            q = QPainterPath()
-            q.arcMoveTo(QRectF(12.5 - r, 12 - r, 2 * r, 2 * r), 45)
-            q.arcTo(QRectF(12.5 - r, 12 - r, 2 * r, 2 * r), 45, -90)
             p.drawPath(q)
-    elif name == "undo":
-        p.drawPath(_poly([(4.5, 10.5), (14.5, 10.5)]))
-        q = QPainterPath()
-        q.moveTo(14.5, 10.5)
-        q.arcTo(QRectF(9.7, 10.5, 9.6, 9.6), 90, -180)
-        p.drawPath(q)
-        p.drawPath(_poly([(4.5, 10.5), (8.8, 6.2)]))
-        p.drawPath(_poly([(4.5, 10.5), (8.8, 14.8)]))
+
+    def punto(x, y, r):
+        p.fillPath(_circle(x, y, r), color)
+
+    def caja(x, y, ancho, alto, radio=2):
+        p.drawPath(_rr(x, y, ancho, alto, radio))
+
+    if name == "page":
+        trazo((5, 19), (5, 5), (5, 3, 7, 3), (13.5, 3), (19, 8.5),
+              (19, 19), (19, 21, 17, 21), (7, 21), (5, 21, 5, 19), cerrar=True)
+        trazo((13, 3), (13, 8), (13, 9, 14, 9), (19, 9))
+        trazo((8.5, 12.5), (15.5, 12.5))
+        trazo((8.5, 16.5), (13, 16.5))
+    elif name == "screen":
+        caja(2.5, 4, 19, 12.5)
+        trazo((12, 16.5), (12, 20.25))
+        trazo((7.5, 20.25), (16.5, 20.25))
+    elif name in ("region", "ocr"):
+        for x, y, dx, dy in ((3, 3, 1, 1), (21, 3, -1, 1), (3, 21, 1, -1), (21, 21, -1, -1)):
+            trazo((x, y + 5 * dy), (x, y + 2 * dy), (x, y, x + 2 * dx, y), (x + 5 * dx, y))
+        if name == "region":
+            trazo((8, 12), (16, 12))
+            trazo((12, 8), (12, 16))
+        else:
+            trazo((7.75, 9), (7.75, 7.5), (16.25, 7.5), (16.25, 9))
+            trazo((12, 7.5), (12, 16.5))
+            trazo((10, 16.5), (14, 16.5))
+    elif name == "crop":
+        trazo((6.75, 2.5), (6.75, 16), (6.75, 17.25, 8, 17.25), (21.5, 17.25))
+        trazo((2.5, 6.75), (16, 6.75), (17.25, 6.75, 17.25, 8), (17.25, 21.5))
+    elif name == "window":
+        caja(2.5, 4, 19, 16, 2.5)
+        trazo((2.5, 9.5), (21.5, 9.5))
+        for x in (6, 9):
+            punto(x, 6.75, 0.9)
+    elif name == "settings":
+        # Seis dientes anchos con valles separados incluso a 16 px.
+        dientes = []
+        for i in range(6):
+            for angulo, radio in ((-30, 7.35), (-16, 7.6), (-11, 9.75), (11, 9.75), (16, 7.6)):
+                a = math.radians(60 * i + 30 + angulo)
+                dientes.append((12 + radio * math.cos(a), 12 + radio * math.sin(a)))
+        p.drawPath(_poly(dientes, close=True))
+        p.drawPath(_circle(12, 12, 3.25))
+    elif name == "folder":
+        trazo((2.5, 17.75), (2.5, 6.5), (2.5, 4.5, 4.5, 4.5), (9, 4.5), (12, 7.5),
+              (19.5, 7.5), (21.5, 7.5, 21.5, 9.5), (21.5, 17.75),
+              (21.5, 20, 19.25, 20), (4.75, 20), (2.5, 20, 2.5, 17.75), cerrar=True)
+        trazo((2.5, 10.75), (21.5, 10.75))
+    elif name == "copy":
+        caja(8, 8, 13, 13, 2.5)
+        trazo((4.5, 16), (3, 15.75, 3, 13.75), (3, 5.5), (3, 3, 5.5, 3),
+              (13.75, 3), (15.75, 3, 16, 4.5))
+    elif name == "open":
+        trazo((13.5, 3.75), (20.25, 3.75), (20.25, 10.5))
+        trazo((20.25, 3.75), (10.25, 13.75))
+        trazo((9, 5.75), (5.75, 5.75), (3.75, 5.75, 3.75, 7.75), (3.75, 18.25),
+              (3.75, 20.25, 5.75, 20.25), (16.25, 20.25), (18.25, 20.25, 18.25, 18.25), (18.25, 15))
+    elif name == "trash":
+        trazo((3.5, 6.75), (20.5, 6.75))
+        trazo((9, 6.75), (9, 4), (9, 3, 10, 3), (14, 3), (15, 3, 15, 4), (15, 6.75))
+        trazo((5.5, 6.75), (6.4, 19), (6.5, 21, 8.5, 21), (15.5, 21),
+              (17.5, 21, 17.6, 19), (18.5, 6.75))
+        for x in (10, 14):
+            trazo((x, 10.75), (x, 17))
+    elif name == "globe":
+        p.drawPath(_circle(12, 12, 9.25))
+        p.drawEllipse(QRectF(8, 2.75, 8, 18.5))
+        trazo((2.75, 12), (21.25, 12))
+    elif name == "bolt":
+        trazo((14, 2.5), (4.5, 14), (11, 14), (10, 21.5), (19.5, 10), (13, 10), cerrar=True)
+    elif name == "camera":
+        trazo((2.5, 17.5), (2.5, 9.5), (2.5, 7, 5, 7), (7, 7), (9, 4), (15, 4),
+              (17, 7), (19, 7), (21.5, 7, 21.5, 9.5), (21.5, 17.5),
+              (21.5, 20, 19, 20), (5, 20), (2.5, 20, 2.5, 17.5), cerrar=True)
+        p.drawPath(_circle(12, 13, 3.75))
+    elif name == "close":
+        trazo((5.75, 5.75), (18.25, 18.25))
+        trazo((18.25, 5.75), (5.75, 18.25))
+    elif name == "check":
+        trazo((4, 12), (9.5, 17.5), (20, 6.5))
+    elif name == "chevron-down":
+        trazo((5.75, 9), (12, 15.25), (18.25, 9))
+    elif name == "rect":
+        caja(3, 5.25, 18, 13.5, 1.5)
+    elif name == "ellipse":
+        p.drawEllipse(QRectF(2.75, 4.75, 18.5, 14.5))
+    elif name == "text":
+        trazo((5, 7.5), (5, 4), (19, 4), (19, 7.5))
+        trazo((12, 4), (12, 20))
+        trazo((8.5, 20), (15.5, 20))
+    elif name == "bubble":
+        trazo((6, 16.5), (3, 16.5, 3, 13.5), (3, 7), (3, 4, 6, 4), (18, 4),
+              (21, 4, 21, 7), (21, 13.5), (21, 16.5, 18, 16.5), (11.5, 16.5),
+              (6, 21), cerrar=True)
+        for x in (8, 12, 16):
+            punto(x, 10.25, 1.1)
+    elif name == "textbox":
+        caja(2.5, 4, 19, 16)
+        trazo((8, 8.25), (16, 8.25))
+        trazo((12, 8.25), (12, 16))
+    elif name == "palette":
+        trazo((12, 21.25), (6.75, 21.25, 2.75, 17.25, 2.75, 12),
+              (2.75, 6.75, 7, 2.75, 12, 2.75), (17.5, 2.75, 21.5, 6.5, 21.5, 11),
+              (21.5, 14, 19.5, 15, 17, 15), (13, 15, 13, 16.5, 14.25, 18.25),
+              (15.5, 20, 14.5, 21.25, 12, 21.25), cerrar=True)
+        for x, y in ((7, 13.5), (8, 9), (12.5, 7), (17, 9.5)):
+            punto(x, y, 1.35)
+    elif name == "arrow":
+        trazo((4.5, 19.5), (19.5, 4.5))
+        trazo((10.5, 4.5), (19.5, 4.5), (19.5, 13.5))
+    elif name == "line":
+        trazo((4, 20), (20, 4))
+    elif name == "spot":
+        p.drawPath(_circle(12, 12, 5))
+        for i in range(8):
+            a = math.pi * i / 4
+            trazo(*[(12 + r * math.cos(a), 12 + r * math.sin(a)) for r in (8.25, 10)])
+    elif name == "fill":
+        trazo((2.5, 12), (10.5, 4), (18.5, 12), (11.75, 18.75),
+              (10.5, 20, 9.25, 18.75), cerrar=True)
+        trazo((5, 2.75), (11.25, 9))
+        trazo((2.5, 12), (18.5, 12), (10.5, 20), solido=True)
+        trazo((20, 14.5), (21, 16, 22.25, 17.75, 22.25, 19), (22.25, 22, 17.75, 22, 17.75, 19),
+              (17.75, 17.75, 19, 16, 20, 14.5), solido=True)
+    elif name in ("flip", "flip_v"):
+        p.save()
+        if name == "flip_v":
+            p.translate(0, 24)
+            p.rotate(-90)
+        trazo((9, 4), (9, 20), (2.5, 20), cerrar=True)
+        trazo((15, 4), (15, 20), (21.5, 20), cerrar=True)
+        p.restore()
+    elif name == "pen":
+        trazo((3, 21), (4.25, 15.5), (16, 3.75), (17.5, 2.25, 19, 3.75),
+              (20.25, 5), (21.75, 6.5, 20.25, 8), (8.5, 19.75), cerrar=True)
+        trazo((13.75, 6), (18, 10.25))
+    elif name == "marker":
+        trazo((7.5, 11.5), (16.5, 2.5), (21.5, 7.5), (12.5, 16.5), cerrar=True)
+        trazo((8, 12), (4, 18), (9, 18), (12, 16), solido=True)
+        trazo((3, 21), (15, 21))
+    elif name == "eraser":
+        trazo((7.5, 20), (3.5, 16), (2.25, 14.75, 3.5, 13.5), (13, 4),
+              (14.25, 2.75, 15.5, 4), (20, 8.5), (21.25, 9.75, 20, 11), (11, 20), cerrar=True)
+        trazo((8, 9), (15, 16))
+        trazo((11, 20), (21, 20))
+    elif name == "cursor":
+        trazo((4.5, 3), (20, 11), (13.25, 13.25), (10, 20.5), cerrar=True)
+        trazo((13.25, 13.25), (18.75, 20.5))
+    elif name == "pixelate":
+        for x, y, lado in ((3, 3, 7.5), (13, 3, 4), (18.5, 3, 3),
+                           (13, 8.5, 3), (18, 8, 3.5), (3, 13, 4),
+                           (8.5, 13, 3), (3, 18.5, 3), (8, 18, 3.5), (13.5, 13.5, 7.5)):
+            p.fillPath(_rr(x, y, lado, lado, 0.6), color)
+    elif name == "blur":
+        # El tamaño de los puntos se desvanece hacia el borde.
+        for i in range(-2, 3):
+            for j in range(-2, 3):
+                distancia = i * i + j * j
+                if distancia <= 5:
+                    punto(12 + i * 4.25, 12 + j * 4.25, 2.05 - 0.26 * distancia)
+    elif name == "outside":
+        q = _rr(2, 3.5, 20, 17, 2.5)
+        q.addEllipse(QPointF(12, 12), 5.75, 5.75)
+        p.fillPath(q, color)
+    elif name == "redact":
+        trazo((4, 5), (15, 5))
+        p.fillPath(_rr(2.5, 8.75, 19, 6.5, 1.25), color)
+        trazo((4, 19), (11, 19))
+        trazo((15, 19), (20, 19))
+    elif name == "qr":
+        for x, y in ((3, 3), (14, 3), (3, 14)):
+            caja(x, y, 7, 7, 1)
+        for x, y in ((13, 13), (19, 13), (16, 16), (13, 19), (19, 19)):
+            p.fillPath(_rr(x, y, 2.75, 2.75, 0.3), color)
+    elif name == "dropper":
+        trazo((12, 7.5), (4, 15.5), (3, 21), (8.5, 20), (16.5, 12))
+        trazo((10, 5.5), (18.5, 14))
+        trazo((11.75, 7.75), (16, 3.5), (19.75, -0.25, 24.25, 4.25, 20.5, 8),
+              (16.25, 12.25), solido=True)
+    elif name == "frame":
+        caja(2.5, 3.75, 19, 16.5, 2.5)
+        caja(6.75, 8, 10.5, 8, 0.75)
+    elif name == "pin":
+        trazo((8, 3), (16, 3), (15.25, 10), (18.5, 14.5), (5.5, 14.5), (8.75, 10), cerrar=True)
+        trazo((12, 14.5), (12, 21.5))
+    elif name == "join":
+        caja(3.75, 3, 16.5, 6.75, 1.5)
+        caja(3.75, 14.25, 16.5, 6.75, 1.5)
+        trazo((12, 9.75), (12, 14.25))
+    elif name == "shield":
+        trazo((12, 2.5), (20, 5.75), (20, 14.5, 18, 18, 12, 21.5),
+              (6, 18, 4, 14.5, 4, 5.75), cerrar=True)
+        trazo((8, 11.75), (10.75, 14.5), (16, 9))
+    elif name == "step":
+        p.drawPath(_circle(12, 12, 9.25))
+        trazo((9.5, 9.5), (12.5, 7.25), (12.5, 16.75))
+        trazo((9.75, 16.75), (15.25, 16.75))
+    elif name == "lasso":
+        trazo((6, 15.5), (0, 12, 2, 4, 12, 4), (24, 4, 25, 16.5, 11, 16.5))
+        p.drawPath(_circle(8.5, 16.5, 2.5))
+        trazo((10.25, 18.25), (12, 21.5, 17, 20.5))
+    elif name == "export":
+        trazo((12, 14.75), (12, 3))
+        trazo((6.75, 8.25), (12, 3), (17.25, 8.25))
+        trazo((3.75, 13.5), (3.75, 18.25), (3.75, 20.25, 5.75, 20.25),
+              (18.25, 20.25), (20.25, 20.25, 20.25, 18.25), (20.25, 13.5))
+    elif name == "print":
+        trazo((6.75, 8), (6.75, 3), (17.25, 3), (17.25, 8))
+        trazo((6.75, 17), (4.5, 17), (2.5, 17, 2.5, 15), (2.5, 10),
+              (2.5, 8, 4.5, 8), (19.5, 8), (21.5, 8, 21.5, 10),
+              (21.5, 15), (21.5, 17, 19.5, 17), (17.25, 17))
+        caja(6.75, 13, 10.5, 8, 0.75)
+    elif name == "video":
+        caja(2.5, 5.25, 12.75, 13.5, 2.75)
+        trazo((15.25, 10), (21.5, 6.5), (21.5, 17.5), (15.25, 14))
+    elif name == "play":
+        trazo((6.5, 5.5), (6.5, 3.5, 8.25, 4.5), (19.25, 11),
+              (21, 12, 19.25, 13), (8.25, 19.5), (6.5, 20.5, 6.5, 18.5), solido=True)
+    elif name == "pause":
+        for x in (5.75, 14):
+            p.fillPath(_rr(x, 4.5, 4.25, 15, 1.25), color)
+    elif name == "stop":
+        p.fillPath(_rr(5.25, 5.25, 13.5, 13.5, 2), color)
+    elif name == "mic":
+        caja(8.75, 2.5, 6.5, 11, 3.25)
+        trazo((5, 10.5), (5, 20, 19, 20, 19, 10.5))
+        trazo((12, 17.625), (12, 21.5))
+    elif name == "speaker":
+        trazo((2.75, 9), (6.5, 9), (11.5, 4.75), (11.5, 19.25), (6.5, 15), (2.75, 15), cerrar=True)
+        trazo((15.5, 9), (18, 12, 15.5, 15))
+        trazo((18.75, 5.75), (22.5, 9, 22.5, 15, 18.75, 18.25))
+    elif name in ("undo", "redo"):
+        p.save()
+        if name == "redo":
+            p.translate(24, 0)
+            p.scale(-1, 1)
+        trazo((8.5, 4.5), (3.25, 9.75), (8.5, 15))
+        trazo((3.25, 9.75), (15.5, 9.75), (22.5, 9.75, 22.5, 19.5, 15.5, 19.5), (11, 19.5))
+        p.restore()
     elif name == "save":
-        p.drawPath(_poly([(5, 3.5), (15.5, 3.5), (20.5, 8.5), (20.5, 19), (5, 19.5)], close=True))
-        p.drawPath(_rr(7.5, 3.5, 8, 5.5, 0.6))
-        p.drawPath(_rr(7, 13.5, 10, 6.5, 1))
+        trazo((3.75, 18.25), (3.75, 5.75), (3.75, 3.75, 5.75, 3.75),
+              (15.75, 3.75), (20.25, 8.25), (20.25, 18.25), (20.25, 20.25, 18.25, 20.25),
+              (5.75, 20.25), (3.75, 20.25, 3.75, 18.25), cerrar=True)
+        trazo((8, 3.75), (8, 9), (14, 9), (14, 3.75))
+        trazo((8, 20.25), (8, 13.5), (16, 13.5), (16, 20.25))
     elif name == "info":
-        p.drawPath(_circle(12, 12, 8.8))
-        p.drawPath(_poly([(12, 11), (12, 16.5)]))
+        p.drawPath(_circle(12, 12, 9.25))
+        trazo((10.5, 11.5), (12, 11.5), (12, 16.5), (13.5, 16.5))
     elif name == "warning":
-        p.drawPath(_poly([(12, 3.8), (21.3, 19.8), (2.7, 19.8)], close=True))
-        p.drawPath(_poly([(12, 9.6), (12, 14.2)]))
+        trazo((10.5, 4.5), (12, 2, 13.5, 4.5), (21.25, 18),
+              (22.5, 20.25, 20, 20.25), (4, 20.25), (1.5, 20.25, 2.75, 18), cerrar=True)
+        trazo((12, 9), (12, 13.25))
     elif name == "image":
-        p.drawPath(_rr(3, 4.5, 18, 15, 2.2))
-        p.drawPath(_circle(8.3, 9.5, 1.6))
-        p.drawPath(_poly([(3.8, 17), (9, 12), (13, 15.5), (16, 12.5), (20.3, 17)]))
+        caja(2.5, 4, 19, 16, 2.5)
+        punto(8, 9, 1.75)
+        trazo((3, 18), (8, 13.5), (11, 16), (16.5, 10), (21.5, 15))
     elif name == "sparkle":
-        p.drawPath(
-            _poly([(12, 2.8), (14.1, 9.1), (20.4, 11.2), (14.1, 13.3), (12, 19.6), (9.9, 13.3), (3.6, 11.2), (9.9, 9.1)], close=True)
-        )
+        trazo((10.5, 4), (12, 11.5, 19, 13), (12, 14.5, 10.5, 21.5),
+              (9, 14.5, 2, 13), (9, 11.5, 10.5, 4), cerrar=True)
+        trazo((19, 2.5), (19, 7.5))
+        trazo((16.5, 5), (21.5, 5))
     elif name == "zoom":
-        p.drawPath(_circle(10.5, 10.5, 6.3))
-        p.drawPath(_poly([(15.2, 15.2), (20.5, 20.5)]))
-    elif name == "plus":
-        p.drawPath(_poly([(12, 5.5), (12, 18.5)]))
-        p.drawPath(_poly([(5.5, 12), (18.5, 12)]))
-    elif name == "minus":
-        p.drawPath(_poly([(5.5, 12), (18.5, 12)]))
+        p.drawPath(_circle(10.25, 10.25, 7.25))
+        trazo((15.5, 15.5), (21, 21))
+    elif name in ("plus", "minus"):
+        trazo((4.5, 12), (19.5, 12))
+        if name == "plus":
+            trazo((12, 4.5), (12, 19.5))
     else:
         p.drawPath(_circle(12, 12, 8.5))
 
