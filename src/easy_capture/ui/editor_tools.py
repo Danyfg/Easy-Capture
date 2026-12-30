@@ -6,6 +6,7 @@ from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSlider, QWidget
 
 from .. import framing
+from ..i18n import tr
 from .motion import Glide, swap
 from .theme import qcolor
 from .widgets import ElidedLabel, Segmented, Swatch, make_button, make_label, set_icon, tip_html
@@ -104,12 +105,13 @@ class ToolRail(QWidget):
         group = QButtonGroup(self)
         for row in _RAIL:
             if isinstance(row, str):
-                self._rows.append(make_label(row, "group", self))
+                self._rows.append(make_label(tr(row), "group", self))
                 continue
             line = []
             for attr, tool, icon_name, key, tip in row:
                 wide = len(row) == 1
-                name = TOOLS[tool][0] if tool != "" else tip.split(":")[0]
+                tip = tr(tip)
+                name = tr(TOOLS[tool][0]) if tool != "" else tip.split(":")[0]
                 btn = QPushButton(name if wide else "", self)
                 btn.setObjectName("tool")
                 btn.setProperty("wide", wide)
@@ -244,45 +246,45 @@ class OptionsBar(QWidget):
         lay.addWidget(self.title)
 
         self.colors, row = self._box(2)
-        self.swatches = [(color, Swatch(name, QBrush(QColor(color)), parent=self.colors)) for color, name in SWATCHES]
-        self.custom = Swatch("Otro color…", parent=self.colors)
+        self.swatches = [(color, Swatch(tr(name), QBrush(QColor(color)), parent=self.colors)) for color, name in SWATCHES]
+        self.custom = Swatch(tr("Otro color…"), parent=self.colors)
         for sw in (*(sw for _color, sw in self.swatches), self.custom):
             row.addWidget(sw)
 
         self.fills, row = self._box(2)
         self.fill_swatches = [
-            (value, Swatch(f"Relleno: {name[0].lower()}{name[1:]}", QBrush(QColor("#FFFFFF" if not value.startswith("#") else value)),
+            (value, Swatch(tr("Relleno: {name}", name=tr(name)[0].lower() + tr(name)[1:]), QBrush(QColor("#FFFFFF" if not value.startswith("#") else value)),
                            round_=False, slash=not value, parent=self.fills)) for value, name in FILLS]
-        self.custom_fill = Swatch("Relleno de otro color…", round_=False, parent=self.fills)
+        self.custom_fill = Swatch(tr("Relleno de otro color…"), round_=False, parent=self.fills)
         for sw in (*(sw for _value, sw in self.fill_swatches), self.custom_fill):
             row.addWidget(sw)
 
-        self.size = Segmented(SIZES, self, draw=_paint_size, item_width=40, tip="Grosor de las líneas y tamaño del texto")
+        self.size = Segmented([(tr(name), wmul) for name, wmul in SIZES], self, draw=_paint_size, item_width=40, tip=tr("Grosor de las líneas y tamaño del texto"))
         lay.addWidget(self.size)
-        self.cover = Segmented([("Lo de dentro", False), ("Lo de fuera", True)], self, tip="Qué lado de la zona se oculta")
+        self.cover = Segmented([(tr("Lo de dentro"), False), (tr("Lo de fuera"), True)], self, tip=tr("Qué lado de la zona se oculta"))
         lay.addWidget(self.cover)
 
         self.crop, row = self._box(10)
-        self.ratio = Segmented(list(CROP_RATIOS), self.crop, tip="Proporción del recorte")
+        self.ratio = Segmented([(tr(name), ratio) for name, ratio in CROP_RATIOS], self.crop, tip=tr("Proporción del recorte"))
         self.crop_label = make_label("", "figure", self.crop)
         self.crop_label.setMinimumWidth(104)
-        self.crop_cancel = make_button("Cancelar", "flat", parent=self.crop, tip="Cancelar el recorte", key="Esc")
-        self.crop_apply = make_button("Aplicar recorte", "tinted", "check", self.crop, key="Intro")
+        self.crop_cancel = make_button(tr("Cancelar"), "flat", parent=self.crop, tip=tr("Cancelar el recorte"), key="Esc")
+        self.crop_apply = make_button(tr("Aplicar recorte"), "tinted", "check", self.crop, key="Intro")
         for widget in (self.ratio, self.crop_label, self.crop_cancel, self.crop_apply):
             row.addWidget(widget)
 
         self.frame, row = self._box(8)
         tones = QHBoxLayout()
         tones.setSpacing(2)
-        self.tones = {key: Swatch(name, _tone_brush(key), round_=False, parent=self.frame)
+        self.tones = {key: Swatch(tr(name), _tone_brush(key), round_=False, parent=self.frame)
                       for key, (name, _colors) in framing.BACKGROUNDS.items()}
-        self.custom_tone = Swatch("Otro color…", round_=False, parent=self.frame)
+        self.custom_tone = Swatch(tr("Otro color…"), round_=False, parent=self.frame)
         for sw in (*self.tones.values(), self.custom_tone):
             tones.addWidget(sw)
         row.addLayout(tones)
         self.sliders: dict[str, SlideBar] = {}
-        for key, name, top in (("padding", "Margen", framing.MAX_PADDING), ("radius", "Esquinas", framing.MAX_RADIUS),
-                               ("shadow", "Sombra", 100)):
+        for key, name, top in (("padding", tr("Margen"), framing.MAX_PADDING), ("radius", tr("Esquinas"), framing.MAX_RADIUS),
+                               ("shadow", tr("Sombra"), 100)):
             slider = SlideBar(top, self.frame)
             slider.setMinimumWidth(36)
             slider.setMaximumWidth(110)
@@ -293,28 +295,28 @@ class OptionsBar(QWidget):
             pair.addWidget(make_label(name, "note", self.frame))
             pair.addWidget(slider, 1)
             row.addLayout(pair, 1)
-        self.frame_remove = make_button("Quitar", "flat", parent=self.frame, tip="Quitar el fondo")
+        self.frame_remove = make_button(tr("Quitar"), "flat", parent=self.frame, tip=tr("Quitar el fondo"))
         row.addWidget(self.frame_remove)
         row.addStretch(0)
 
         self.picture, row = self._box(0)
         self.turns: dict[str, QPushButton] = {}
-        for how, icon_name, tip, key in (("left", "turn_left", "Girar a la izquierda", "Ctrl + Mayús + R"),
-                                         ("right", "turn_right", "Girar a la derecha", "Ctrl + R"),
-                                         ("horizontal", "flip", "Voltear en horizontal", "Ctrl + H"),
-                                         ("vertical", "flip_v", "Voltear en vertical", "")):
+        for how, icon_name, tip, key in (("left", "turn_left", tr("Girar a la izquierda"), "Ctrl + Mayús + R"),
+                                         ("right", "turn_right", tr("Girar a la derecha"), "Ctrl + R"),
+                                         ("horizontal", "flip", tr("Voltear en horizontal"), "Ctrl + H"),
+                                         ("vertical", "flip_v", tr("Voltear en vertical"), "")):
             self.turns[how] = make_button("", "icon", icon_name, self.picture, tip=tip, key=key)
             row.addWidget(self.turns[how])
         row.addSpacing(10)
-        self.insert = make_button("Poner otra imagen encima…", "flat", "plus", self.picture)
-        self.paste = make_button("Pegar imagen", "flat", "copy", self.picture, key="Ctrl + V")
+        self.insert = make_button(tr("Poner otra imagen encima…"), "flat", "plus", self.picture)
+        self.paste = make_button(tr("Pegar imagen"), "flat", "copy", self.picture, key="Ctrl + V")
         row.addWidget(self.insert)
         row.addWidget(self.paste)
 
         self.arrange, row = self._box(2)
-        self.duplicate = make_button("", "icon", "duplicate", self.arrange, tip="Duplicar", key="Ctrl + D")
-        self.order = make_button("", "icon", "layers", self.arrange, tip="Orden: delante o detrás de las demás")
-        self.remove = make_button("", "icon", "trash", self.arrange, tip="Quitar anotación", key="Supr")
+        self.duplicate = make_button("", "icon", "duplicate", self.arrange, tip=tr("Duplicar"), key="Ctrl + D")
+        self.order = make_button("", "icon", "layers", self.arrange, tip=tr("Orden: delante o detrás de las demás"))
+        self.remove = make_button("", "icon", "trash", self.arrange, tip=tr("Quitar anotación"), key="Supr")
         for btn in (self.duplicate, self.order, self.remove):
             row.addWidget(btn)
         self.help = _Help("note", self)
@@ -341,14 +343,14 @@ class OptionsBar(QWidget):
     def _show(self, kind: str | None, selected: bool) -> None:
         self.kind, self._selected = kind, selected
         name, text = TOOLS.get(kind, TOOLS[None])
-        self.title.setText(name)
+        self.title.setText(tr(name))
         for widget, on in (
             (self.colors, kind in _COLORED), (self.fills, kind in FILL_TYPES), (self.size, kind in _SIZED),
             (self.cover, kind in COVER_TYPES), (self.crop, kind == "crop"), (self.frame, kind == "frame"),
             (self.picture, kind == "picture"), (self.arrange, selected),
         ):
             widget.setVisible(on)
-        self.help.setText("" if selected and kind != "image" else text)
+        self.help.setText("" if selected and kind != "image" else tr(text))
         self.help.setVisible(kind != "frame")  # los deslizadores aprovechan el sitio
         self.layout().activate()
 

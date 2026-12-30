@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QCursor, QPainter
 
+from ..i18n import tr
 from .overlay import ARROWS, RegionOverlay
 
 
@@ -17,7 +18,7 @@ class ColorOverlay(RegionOverlay):
 
     def __init__(self, shot, monitor, parent=None, **_options):
         super().__init__(shot, monitor, parent, shapes=False)
-        self.setWindowTitle("Easy Capture — cuentagotas")
+        self.setWindowTitle(tr("Easy Capture — cuentagotas"))
         self._pixel: tuple[int, int] | None = None  # dentro de este monitor
         pos = QCursor.pos()
         if self._screen.geometry().contains(pos):
@@ -69,7 +70,7 @@ class ColorOverlay(RegionOverlay):
             self._set_pixel(self._pixel[0] + dx * step, self._pixel[1] + dy * step)
 
     def _hint(self) -> str:
-        return "Clic: copiar el color  ·  Flechas: afinar  ·  Mayús: de 10 en 10  ·  Esc: cancelar"
+        return tr("Clic: copiar el color  ·  Flechas: afinar  ·  Mayús: de 10 en 10  ·  Esc: cancelar")
 
     # --- pintura ------------------------------------------------------------
     def paintEvent(self, event) -> None:  # noqa: N802

@@ -5,7 +5,7 @@
 # Easy Capture
 
 **Captura, explica y comparte lo que ves en tu pantalla.**<br>
-Regiones, ventanas, páginas web enteras y vídeo, con un editor completo. Para Windows, sin cuentas y sin internet.
+Regiones, ventanas, páginas web enteras y vídeo, con un editor completo. Para Windows, sin cuentas y sin internet. En español y en inglés.
 
 [Qué hace](#qué-hace) · [Tutoriales](#aprende-dentro-de-la-aplicación) · [Atajos](#atajos) · [Instalar](#instalar) · [Todas las funciones](#todas-las-funciones)
 
@@ -188,6 +188,7 @@ Las páginas web de más de 16000 px de alto se limitan a esa altura (se avisa e
 
 - **Tutoriales**: abajo en la ventana principal, en la bandeja o con `F1`.
 - **Tema claro y oscuro**: en **Ajustes → Inicio y aspecto** se elige **Como Windows** (de serie), **Claro** u **Oscuro**. El botón del sol o la luna, abajo en la ventana principal, cambia de uno a otro.
+- **Idioma**: **Español** o **English**, en **Ajustes → Inicio y aspecto**. Cambia al momento, tutoriales incluidos. Mientras no se elija, se usa el de Windows (inglés si no es español).
 - **Ajustes** persistentes: carpeta de destino, portapapeles, sonido, monitores, puntero, lupa, retardo, atajos globales, notificación, inicio con Windows.
 - **Bandeja del sistema**: se cierra a la bandeja y sigue lista para capturar. Clic en el icono muestra/oculta la ventana; el menú contextual permite capturar, abrir el modo captura, abrir la carpeta o salir.
 - **Instancia única**: si vuelves a abrir Easy Capture, la instancia existente se muestra en lugar de duplicarse.
@@ -271,7 +272,7 @@ Easy-Capture/
 ├─ build.ps1                  Script de compilación
 ├─ requirements.txt           Dependencias de ejecución
 ├─ requirements-dev.txt       Dependencias para compilar (PyInstaller)
-├─ assets/                    icon.ico, icon.png, shutter.wav, practica.png (la imagen de los tutoriales)
+├─ assets/                    icon.ico, icon.png, shutter.wav, practica.png y practica_en.png (la imagen de los tutoriales)
 ├─ docs/imagenes/             Imágenes de esta página
 ├─ design/logo/               Propuestas de icono (la E es la actual), el anterior y cómo se dibujan
 ├─ tools/
@@ -294,6 +295,7 @@ Easy-Capture/
    ├─ selftest.py             Autodiagnóstico (--selftest)
    ├─ winapi.py               Utilidades Win32 (DPI, ventanas, portapapeles, inicio)
    ├─ paths.py, config.py     Rutas, ajustes, historial y estado
+   ├─ i18n.py, english.py     Idioma: el español está en el código y el inglés en english.py
    ├─ sound.py                Sonido de obturador
    └─ ui/                     Temas claro y oscuro, iconos vectoriales, ventana, ajustes, tutoriales,
                               avisos, editor y superposición de región

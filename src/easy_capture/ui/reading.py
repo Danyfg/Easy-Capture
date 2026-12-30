@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import qr
+from ..i18n import tr
 from ..ocr import OcrError
 from . import theme
 from .widgets import make_button, make_label
@@ -31,7 +32,7 @@ class ReadTask(QObject):
             except OcrError as exc:
                 error = str(exc)
             except Exception as exc:
-                error = f"No se pudo leer la captura: {exc}"
+                error = tr("No se pudo leer la captura: {error}", error=exc)
             try:
                 self.done.emit(result, error)
             except RuntimeError:
@@ -48,21 +49,21 @@ class ReadTask(QObject):
 class TextDialog(QDialog):
     def __init__(self, text: str, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Texto de la captura — Easy Capture")
+        self.setWindowTitle(tr("Texto de la captura — Easy Capture"))
         self.resize(620, 460)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(12)
-        lay.addWidget(make_label("Copia todo o selecciona solo la parte que necesites. "
-                                 "Conviene repasarlo: el lector puede confundir alguna letra.",
+        lay.addWidget(make_label(tr("Copia todo o selecciona solo la parte que necesites. "
+                                 "Conviene repasarlo: el lector puede confundir alguna letra."),
                                  "note", self, wrap=True))
         self.edit = QPlainTextEdit(text, self)
         lay.addWidget(self.edit, 1)
         foot = QHBoxLayout()
         foot.addStretch(1)
-        close = make_button("Cerrar", "flat", parent=self)
+        close = make_button(tr("Cerrar"), "flat", parent=self)
         close.clicked.connect(self.reject)
-        self.btn_copy = make_button("Copiar todo", "primary", "copy", self)
+        self.btn_copy = make_button(tr("Copiar todo"), "primary", "copy", self)
         self.btn_copy.setDefault(True)
         self.btn_copy.clicked.connect(self._copy)
         self.edit.selectionChanged.connect(self._selection_changed)
@@ -71,7 +72,7 @@ class TextDialog(QDialog):
         lay.addLayout(foot)
 
     def _selection_changed(self) -> None:
-        self.btn_copy.setText("Copiar selección" if self.edit.textCursor().hasSelection() else "Copiar todo")
+        self.btn_copy.setText(tr("Copiar selección") if self.edit.textCursor().hasSelection() else tr("Copiar todo"))
 
     def _copy(self) -> None:
         cursor = self.edit.textCursor()
@@ -90,11 +91,11 @@ class QrDialog(QDialog):
     def __init__(self, codes: list[str], parent: QWidget | None = None):
         super().__init__(parent)
         many = len(codes) > 1
-        self.setWindowTitle(f"{'Códigos' if many else 'Código'} QR — Easy Capture")
+        self.setWindowTitle(tr("Códigos QR — Easy Capture" if many else "Código QR — Easy Capture"))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(12)
-        lay.addWidget(make_label(f"{len(codes)} códigos encontrados" if many else "Contenido del código",
+        lay.addWidget(make_label(tr("{n} códigos encontrados", n=len(codes)) if many else tr("Contenido del código"),
                                  "heading", self))
         area = QScrollArea(self)
         area.setWidgetResizable(True)
@@ -114,7 +115,7 @@ class QrDialog(QDialog):
         lay.addWidget(area, 1)
         foot = QHBoxLayout()
         foot.addStretch(1)
-        close = make_button("Cerrar", "flat", parent=self)
+        close = make_button(tr("Cerrar"), "flat", parent=self)
         close.clicked.connect(self.reject)
         foot.addWidget(close)
         lay.addLayout(foot)
@@ -129,14 +130,14 @@ class QrDialog(QDialog):
         col.addWidget(text)
         line = QHBoxLayout()
         link = qr.web_link(code)
-        line.addWidget(make_label(f"Lleva a {qr.site(link)}" if link else "No es un enlace web", "note", self))
+        line.addWidget(make_label(tr("Lleva a {site}", site=qr.site(link)) if link else tr("No es un enlace web"), "note", self))
         line.addStretch(1)
-        copy = make_button("Copiar", "tinted", "copy", self)
+        copy = make_button(tr("Copiar"), "tinted", "copy", self)
         copy.clicked.connect(lambda: self._copy(code, copy))
         line.addWidget(copy)
         self.copy_buttons.append(copy)
         if link:
-            button = make_button("Abrir enlace", "primary", "open", self)
+            button = make_button(tr("Abrir enlace"), "primary", "open", self)
             button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(link)))
             line.addWidget(button)
             self.open_buttons.append(button)
@@ -146,7 +147,7 @@ class QrDialog(QDialog):
     @staticmethod
     def _copy(code: str, button) -> None:
         QGuiApplication.clipboard().setText(code)
-        button.setText("Copiado")
+        button.setText(tr("Copiado"))
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)

@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath, 
 from PySide6.QtWidgets import QFrame, QScrollArea, QWidget
 
 from ..exporter import IMAGE_FORMATS, VIDEO_FORMATS
+from ..i18n import tr
 from . import icons
 from .motion import ENTER, FAST, Glide, Tween
 from .tape import paint_corners
@@ -119,10 +120,10 @@ class RecentCard(QWidget):
         self._appear = Tween(self, lambda _v: self.update(), ENTER, 1.0)
         self._badge = Tween(self, lambda _v: self.update())
         self._point = Tween(self, lambda _v: self.update(), FAST)
-        verb = "Reproducir" if self.is_video else "Editar"
-        self.btn_copy = make_button("", "icon", "copy", self, tip="Copiar", size=16)
+        verb = tr("Reproducir") if self.is_video else tr("Editar")
+        self.btn_copy = make_button("", "icon", "copy", self, tip=tr("Copiar"), size=16)
         self.btn_open = make_button("", "icon", "play" if self.is_video else "pen", self, tip=verb, size=16)
-        self.btn_more = make_button("", "icon", "more", self, tip="Más acciones", size=16)
+        self.btn_more = make_button("", "icon", "more", self, tip=tr("Más acciones"), size=16)
         self.btn_copy.clicked.connect(lambda: self.copy_requested.emit(self.path))
         self.btn_open.clicked.connect(lambda: self.open_requested.emit(self.path))
         self.btn_more.clicked.connect(lambda: self.show_menu(self.btn_more.mapToGlobal(QPoint(0, self.btn_more.height() + 4))))
@@ -142,7 +143,7 @@ class RecentCard(QWidget):
             size = QImageReader(str(entry.get("thumb") or self.path)).size()
             w, h = (size.width(), size.height()) if size.isValid() else (16, 9)
         self.ratio = max(NARROW, min(WIDE, w / max(1, h)))
-        self.label = SHORT_LABELS.get(entry.get("kind"), str(entry.get("label") or "Captura"))
+        self.label = tr(SHORT_LABELS.get(entry.get("kind")) or str(entry.get("label") or "Captura"))
         title = str(entry.get("title") or "").strip()
         if title and entry.get("kind") in ("browser_page", "document"):
             self.label = title
@@ -215,23 +216,23 @@ class RecentCard(QWidget):
         def add(icon_name: str, text: str, signal, color: str = "text") -> None:
             menu.addAction(menu_icon(icon_name, color), text, lambda: signal.emit(self.path))
 
-        add("play" if self.is_video else "pen", "Reproducir" if self.is_video else "Abrir y editar", self.open_requested)
-        add("copy", "Copiar vídeo" if self.is_video else "Copiar imagen", self.copy_requested)
+        add("play" if self.is_video else "pen", tr("Reproducir") if self.is_video else tr("Abrir y editar"), self.open_requested)
+        add("copy", tr("Copiar vídeo") if self.is_video else tr("Copiar imagen"), self.copy_requested)
         if not self.is_video:
-            add("pin", "Fijar en pantalla", self.pin_requested)
-            add("join", "Unir con otras…", self.join_requested)
-            add("ocr", "Copiar texto…", self.text_requested)
-            add("qr", "Leer código QR…", self.qr_requested)
-        add("folder", "Abrir carpeta", self.folder_requested)
+            add("pin", tr("Fijar en pantalla"), self.pin_requested)
+            add("join", tr("Unir con otras…"), self.join_requested)
+            add("ocr", tr("Copiar texto…"), self.text_requested)
+            add("qr", tr("Leer código QR…"), self.qr_requested)
+        add("folder", tr("Abrir carpeta"), self.folder_requested)
         menu.addSeparator()
-        sub = menu.addMenu(menu_icon("export"), "Exportar como")
+        sub = menu.addMenu(menu_icon("export"), tr("Exportar como"))
         round_menu(sub)
         for ext, name in (VIDEO_FORMATS if self.is_video else IMAGE_FORMATS).items():
-            sub.addAction(f"{name} (*{ext})", lambda e=ext: self.export_requested.emit(self.path, e))
+            sub.addAction(f"{tr(name)} (*{ext})", lambda e=ext: self.export_requested.emit(self.path, e))
         if not self.is_video:
-            add("print", "Imprimir…", self.print_requested)
+            add("print", tr("Imprimir…"), self.print_requested)
         menu.addSeparator()
-        add("trash", "Eliminar", self.delete_requested, "danger")
+        add("trash", tr("Eliminar"), self.delete_requested, "danger")
         menu.exec(global_pos)
         menu.deleteLater()
 

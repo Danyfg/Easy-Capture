@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QMessageBox, QPushButton, QWidget
 
+from ..i18n import tr
 from . import icons, theme
 from .widgets import make_button
 
@@ -69,7 +70,7 @@ def _run(mb: QMessageBox, default: QPushButton | None = None) -> QPushButton | N
 def notify(parent: QWidget | None, title: str, text: str, icon_name: str = "info", color: str = "text") -> None:
     """Aviso con un único botón «Aceptar»."""
     mb = _make_box(parent, title, text, icon_name, color)
-    ok = _add_button(mb, "Aceptar", QMessageBox.ButtonRole.AcceptRole, "primary", default=True, escape=True)
+    ok = _add_button(mb, tr("Aceptar"), QMessageBox.ButtonRole.AcceptRole, "primary", default=True, escape=True)
     _run(mb, ok)
 
 
@@ -88,6 +89,6 @@ def show_error(parent: QWidget | None, title: str, text: str) -> None:
 def ask_delete(parent: QWidget | None, title: str, text: str) -> bool:
     """Confirmación para enviar una captura a la papelera: botones «Cancelar» y «Eliminar»."""
     mb = _make_box(parent, title, text, "trash", "danger")
-    cancel = _add_button(mb, "Cancelar", QMessageBox.ButtonRole.RejectRole, "tinted", default=True, escape=True)
-    delete = _add_button(mb, "Eliminar", QMessageBox.ButtonRole.DestructiveRole, "danger")
+    cancel = _add_button(mb, tr("Cancelar"), QMessageBox.ButtonRole.RejectRole, "tinted", default=True, escape=True)
+    delete = _add_button(mb, tr("Eliminar"), QMessageBox.ButtonRole.DestructiveRole, "danger")
     return _run(mb, cancel) is delete

@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw
 
 from . import browser, config, edits, joiner, paths, screen_capture, winapi
 from .browser import BrowserError
+from .i18n import tr
 from .screen_capture import DesktopShot
 
 _OWN_DESKTOP_CLASSES = {"progman", "workerw", "shell_traywnd", "shell_secondarytraywnd"}
@@ -44,7 +45,7 @@ class CaptureOutcome:
         return {
             "path": self.path,
             "kind": self.kind,
-            "label": self.label or config.KIND_LABELS.get(self.kind, "Captura"),
+            "label": self.label or config.kind_label(self.kind),
             "width": self.width,
             "height": self.height,
             "created": time.time(),
@@ -57,7 +58,7 @@ class CaptureOutcome:
 
 def _fail(kind: str, message: str, code: str, hint: str = "") -> CaptureOutcome:
     return CaptureOutcome(
-        ok=False, kind=kind, label=config.KIND_LABELS.get(kind, "Captura"),
+        ok=False, kind=kind, label=config.kind_label(kind),
         error=message, code=code, hint=hint,
     )
 
@@ -108,11 +109,11 @@ def _save_image(data: bytes, settings: config.Settings, kind: str, log=None) -> 
             path = config.build_capture_path(fallback, kind)
             _write_new(path, data)
             warning = (
-                f"No se pudo guardar en la carpeta configurada; la captura se guardó en {fallback}."
+                tr("No se pudo guardar en la carpeta configurada; la captura se guardó en {fallback}.", fallback=fallback)
             )
             error = ""
         except Exception as exc2:
-            return "", f"No se pudo guardar la captura: {exc2}", ""
+            return "", tr("No se pudo guardar la captura: {error}", error=exc2), ""
     return str(path), error, warning
 
 
@@ -125,12 +126,12 @@ def _hide_sensitive(image: Image.Image, settings: config.Settings, log=None) -> 
 
         matches = sensitive.find(image, sensitive.enabled(settings.hide_skip), settings.hide_words)
         if not matches:
-            return image, "No se detectaron datos sensibles.", ""
-        note = f"Ocultado: {sensitive.summary(matches)}. Revisa que no falte nada."
+            return image, tr("No se detectaron datos sensibles."), ""
+        note = tr("Ocultado: {summary}. Revisa que no falte nada.", summary=sensitive.summary(matches))
         return sensitive.cover(image, matches, settings.hide_style), note, ""
     except Exception as exc:
         log and log("hide failed", repr(exc))
-        return image, "", f"No se han ocultado los datos sensibles. {exc}"
+        return image, "", tr("No se han ocultado los datos sensibles. {error}", error=exc)
 
 
 def _finalize(
@@ -145,7 +146,7 @@ def _finalize(
     log=None,
 ) -> CaptureOutcome:
     t0 = time.perf_counter()
-    label = config.KIND_LABELS.get(kind, "Captura")
+    label = config.kind_label(kind)
     image, hint, hide_warning = _hide_sensitive(image, settings, log)
     if copy_only:
         try:
@@ -153,8 +154,8 @@ def _finalize(
         except Exception:
             copied = False
         if not copied:
-            return _fail(kind, "No se pudo copiar la captura al portapapeles.", "copy_failed",
-                         hint="Otra aplicación puede estar usándolo. Vuelve a intentarlo.")
+            return _fail(kind, tr("No se pudo copiar la captura al portapapeles."), "copy_failed",
+                         hint=tr("Otra aplicación puede estar usándolo. Vuelve a intentarlo."))
         return CaptureOutcome(ok=True, kind=kind, label=label, width=image.width, height=image.height, clip=True,
                               warning=hide_warning, hint=hint, action="copy", elapsed=time.perf_counter() - t0)
     png = winapi.png_data(image)  # el mismo para el archivo y el portapapeles
@@ -191,7 +192,7 @@ def capture_fullscreen(settings: config.Settings, log=None) -> CaptureOutcome:
     try:
         shot = screen_capture.capture_desktop(cursor=settings.include_cursor)
     except Exception as exc:
-        return _fail("fullscreen", f"No se pudo capturar la pantalla: {exc}", "capture_failed")
+        return _fail("fullscreen", tr("No se pudo capturar la pantalla: {error}", error=exc), "capture_failed")
     if settings.all_monitors:
         image = shot.image
     else:
@@ -205,7 +206,7 @@ def capture_region(settings: config.Settings, region: tuple[int, int, int, int],
     """Recorta la región (coordenadas físicas globales) de una captura del escritorio."""
     l, t, r, b = (int(round(v)) for v in region)
     if r - l < 2 or b - t < 2:
-        return _fail("region", "La región seleccionada es demasiado pequeña.", "region_too_small")
+        return _fail("region", tr("La región seleccionada es demasiado pequeña."), "region_too_small")
     image = shot.crop_physical((l, t, r, b))
     return _finalize(image, "region", settings, copy_only=copy_only)
 
@@ -231,7 +232,7 @@ def capture_freeform(
     """Recorta un contorno dibujado a mano (coordenadas físicas globales)."""
     left, top, right, bottom = region
     if right - left < 2 or bottom - top < 2 or len(points) < 3:
-        return _fail("freeform", "La forma dibujada es demasiado pequeña.", "region_too_small")
+        return _fail("freeform", tr("La forma dibujada es demasiado pequeña."), "region_too_small")
     image = shot.crop_physical(region)
     return _finalize(cut_out(image, [(x - left, y - top) for x, y in points]), "freeform", settings, copy_only=copy_only)
 
@@ -245,20 +246,20 @@ def capture_active_window(
     """Captura la ventana que está en primer plano (sin sombras)."""
     target = resolve_active_target(own_pids, exclude_hwnds)
     if not target:
-        return _fail("window", "No hay ninguna ventana activa que capturar.", "no_window")
+        return _fail("window", tr("No hay ninguna ventana activa que capturar."), "no_window")
     hwnd, _pid = target
     title = winapi.get_window_title(hwnd)
     try:
         shot = screen_capture.capture_desktop(cursor=settings.include_cursor)
     except Exception as exc:
-        return _fail("window", f"No se pudo capturar la pantalla: {exc}", "capture_failed")
+        return _fail("window", tr("No se pudo capturar la pantalla: {error}", error=exc), "capture_failed")
     image = screen_capture.capture_window(shot, hwnd)
     if image is None:
         return _fail(
             "window",
-            "La ventana activa está minimizada o fuera de la pantalla.",
+            tr("La ventana activa está minimizada o fuera de la pantalla."),
             "window_not_visible",
-            hint="Restaura la ventana y vuelve a intentarlo.",
+            hint=tr("Restaura la ventana y vuelve a intentarlo."),
         )
     return _finalize(image, "window", settings, title=title, log=log)
 
@@ -276,9 +277,9 @@ def capture_browser_page(
     if not target:
         out = _fail(
             "browser_page",
-            "No hay ninguna ventana en primer plano.",
+            tr("No hay ninguna ventana en primer plano."),
             "no_window",
-            hint="Abre la página o el documento, deja su ventana delante y vuelve a intentarlo.",
+            hint=tr("Abre la página o el documento, deja su ventana delante y vuelve a intentarlo."),
         )
         out.elapsed = time.perf_counter() - t0
         return out
@@ -301,7 +302,7 @@ def capture_browser_page(
         return out
     except Exception as exc:  # error inesperado
         log and log(f"browser unexpected error: {exc!r}")
-        out = _fail("browser_page", f"No se pudo capturar la página: {exc}", "unexpected")
+        out = _fail("browser_page", tr("No se pudo capturar la página: {error}", error=exc), "unexpected")
         out.elapsed = time.perf_counter() - t0
         return out
     out = _finalize(
@@ -314,7 +315,7 @@ def capture_browser_page(
         log=log,
     )
     if result.truncated:
-        out.warning = "Captura parcial. Se alcanzó el límite de altura o de desplazamientos."
+        out.warning = tr("Captura parcial. Se alcanzó el límite de altura o de desplazamientos.")
     out.elapsed = time.perf_counter() - t0
     return out
 
@@ -336,18 +337,18 @@ def _capture_document(hwnd: int, pid: int, settings: config.Settings, log=None, 
         if winapi.get_foreground_window() == hwnd:
             image = screen_capture.capture_window(screen_capture.capture_desktop(), hwnd)
         if image is None:
-            return _fail("document", str(exc) or "No se pudo capturar la ventana.", exc.code)
+            return _fail("document", str(exc) or tr("No se pudo capturar la ventana."), exc.code)
         out = _finalize(image, "document", settings, title=title, method="window", log=log)
         out.warning = " ".join(filter(None, (
-            out.warning, "No se ha encontrado nada que desplazar: se ha capturado la ventana tal como estaba.")))
+            out.warning, tr("No se ha encontrado nada que desplazar: se ha capturado la ventana tal como estaba."))))
         return out
     except Exception as exc:
         log and log(f"document unexpected error: {exc!r}")
-        return _fail("document", f"No se pudo capturar el documento: {exc}", "unexpected")
+        return _fail("document", tr("No se pudo capturar el documento: {error}", error=exc), "unexpected")
     out = _finalize(result.image, "document", settings, title=title, method=result.method, log=log)
     if result.truncated:
         out.warning = " ".join(filter(None, (
-            out.warning, "Captura parcial. El documento es más largo de lo que cabe en una imagen.")))
+            out.warning, tr("Captura parcial. El documento es más largo de lo que cabe en una imagen."))))
     return out
 
 
@@ -370,13 +371,13 @@ def capture_from_request(
         return capture_fullscreen(settings, log=log)
     if kind == "region":
         if region is None or shot is None:
-            return _fail("region", "No se seleccionó ninguna región.", "region_too_small")
+            return _fail("region", tr("No se seleccionó ninguna región."), "region_too_small")
         out = capture_region(settings, region, shot, copy_only=action == "copy")
         out.action = action
         return out
     if kind == "freeform":
         if region is None or shot is None or not points:
-            return _fail("freeform", "No se dibujó ninguna forma.", "region_too_small")
+            return _fail("freeform", tr("No se dibujó ninguna forma."), "region_too_small")
         out = capture_freeform(settings, region, points, shot, copy_only=action == "copy")
         out.action = action
         return out
@@ -384,7 +385,7 @@ def capture_from_request(
         return capture_active_window(settings, own_pids, exclude_hwnds, log=log)
     if kind in ("browser_page", "scroll"):
         return capture_browser_page(settings, own_pids, exclude_hwnds, log=log, force_scroll=kind == "scroll")
-    return _fail(kind, f"Tipo de captura desconocido: {kind}", "bad_kind")
+    return _fail(kind, tr("Tipo de captura desconocido: {kind}", kind=kind), "bad_kind")
 
 
 # --- Historial --------------------------------------------------------------
@@ -396,7 +397,7 @@ def join_captures(files: list[str], options: dict, settings: config.Settings, lo
         return _fail("joined", str(exc), "join_failed")
     except Exception as exc:
         log and log("join failed", repr(exc))
-        return _fail("joined", f"No se pudieron unir las capturas: {exc}", "join_failed")
+        return _fail("joined", tr("No se pudieron unir las capturas: {error}", error=exc), "join_failed")
     return _finalize(image, "joined", settings, log=log)
 
 
@@ -405,7 +406,7 @@ def open_image(image: Image.Image, title: str, settings: config.Settings, log=No
     path, error, warning = _save_image(winapi.png_data(image), settings, "opened", log=log)
     if not path:
         return _fail("opened", error, "save_failed")
-    outcome = CaptureOutcome(ok=True, kind="opened", label=config.KIND_LABELS["opened"], path=path,
+    outcome = CaptureOutcome(ok=True, kind="opened", label=config.kind_label("opened"), path=path,
                              width=image.width, height=image.height, title=title, warning=warning, action="edit")
     try:
         config.add_history_entry(outcome.to_history())
@@ -431,7 +432,7 @@ def finalize_video(result) -> CaptureOutcome:
         except Exception:
             pass
     outcome = CaptureOutcome(
-        ok=True, kind="video", label=config.KIND_LABELS["video"], path=result.path,
+        ok=True, kind="video", label=config.kind_label("video"), path=result.path,
         width=result.width, height=result.height, duration=result.duration, thumb=thumb,
         warning=" ".join(result.warnings),
     )

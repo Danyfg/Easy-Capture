@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QSystem
 from . import APP_ID, APP_NAME, __version__, browser, capture_service, config, edits, framing, paths, sound, winapi
 from .capture_service import CaptureOutcome
 from .hotkeys import HotkeyManager
+from .i18n import language, set_language, tr
 from .ui import dialogs
 from .ui import icons as ui_icons
 from .ui import motion, theme
@@ -33,7 +34,7 @@ from .ui.pin import PinManager
 from .ui.reading import QrDialog, ReadTask, TextDialog
 from .ui.recording import RecordBar, RecordDialog, RegionFrame
 from .ui.toast import ToastManager
-from .ui.widgets import make_menu, menu_icon
+from .ui.widgets import combo_text, make_menu, menu_icon
 from .video_recorder import Recorder, RecorderError, RecordingResult, preload
 
 CAPTURE_KINDS = ("browser_page", "region", "freeform", "fullscreen", "window", "video", "color")
@@ -159,8 +160,17 @@ class EasyCaptureApp(QObject):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return None
         tray = QSystemTrayIcon(self.app_icon, self)
-        tray.setToolTip("Easy Capture — capturas y páginas completas")
-        menu = make_menu()
+        self._tray_menu = make_menu()
+        self._fill_tray_menu()
+        tray.setToolTip(tr("Easy Capture — capturas y páginas completas"))
+        tray.setContextMenu(self._tray_menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        return tray
+
+    def _fill_tray_menu(self) -> None:
+        menu = self._tray_menu
+        menu.clear()
         self._tray_icons: list[tuple[QAction, str]] = []
 
         def add(icon_name: str, text: str) -> QAction:
@@ -168,44 +178,39 @@ class EasyCaptureApp(QObject):
             self._tray_icons.append((action, icon_name))
             return action
 
-        act_open = add("camera", "Abrir Easy Capture")
+        act_open = add("camera", tr("Abrir Easy Capture"))
         act_open.triggered.connect(self.show_window)
         menu.addSeparator()
         for kind, label, icon_name in (
-            ("region", "Capturar región", "region"),
-            ("freeform", "Capturar forma libre", "lasso"),
-            ("fullscreen", "Capturar pantalla completa", "screen"),
-            ("window", "Capturar ventana activa", "window"),
-            ("scroll", "Pantalla con scroll", "page"),
+            ("region", tr("Capturar región"), "region"),
+            ("freeform", tr("Capturar forma libre"), "lasso"),
+            ("fullscreen", tr("Capturar pantalla completa"), "screen"),
+            ("window", tr("Capturar ventana activa"), "window"),
+            ("scroll", tr("Pantalla con scroll"), "page"),
         ):
             act = add(icon_name, label)
             act.triggered.connect(lambda _=False, k=kind: self.request_capture(k))
-        self._tray_video_action = add("video", "Grabar vídeo…")
+        self._tray_video_action = add("video", tr("Grabar vídeo…"))
         self._tray_video_action.triggered.connect(self.toggle_recording)
-        act_color = add("dropper", "Cuentagotas")
+        act_color = add("dropper", tr("Cuentagotas"))
         act_color.triggered.connect(lambda: self.request_capture("color"))
         menu.addSeparator()
-        act_image = add("image", "Abrir una imagen…")
+        act_image = add("image", tr("Abrir una imagen…"))
         act_image.triggered.connect(self.open_image)
-        act_paste = add("copy", "Editar la imagen copiada")
+        act_paste = add("copy", tr("Editar la imagen copiada"))
         act_paste.triggered.connect(self.open_clipboard_image)
         menu.addSeparator()
-        self._tray_mode_action = add("sparkle", "Abrir modo captura")
+        self._tray_mode_action = add("sparkle", tr("Abrir modo captura"))
         self._tray_mode_action.triggered.connect(self._toggle_capture_browser)
-        act_folder = add("folder", "Abrir carpeta de capturas")
+        act_folder = add("folder", tr("Abrir carpeta de capturas"))
         act_folder.triggered.connect(self.open_folder)
-        act_guide = add("book", "Tutoriales")
+        act_guide = add("book", tr("Tutoriales"))
         act_guide.triggered.connect(self.open_guide)
-        act_settings = add("settings", "Ajustes…")
+        act_settings = add("settings", tr("Ajustes…"))
         act_settings.triggered.connect(self.open_settings)
         menu.addSeparator()
-        act_quit = add("close", "Salir")
+        act_quit = add("close", tr("Salir"))
         act_quit.triggered.connect(self.quit_app)
-        tray.setContextMenu(menu)
-        tray.activated.connect(self._on_tray_activated)
-        tray.show()
-        self._tray_menu = menu
-        return tray
 
     def _on_tray_activated(self, reason) -> None:
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
@@ -219,8 +224,8 @@ class EasyCaptureApp(QObject):
             self._tray_hint_shown = True
             try:
                 self._tray.showMessage(
-                    "Easy Capture sigue activo",
-                    "Puedes capturar en cualquier momento con los atajos de teclado o desde este icono.",
+                    tr("Easy Capture sigue activo"),
+                    tr("Puedes capturar en cualquier momento con los atajos de teclado o desde este icono."),
                     self.app_icon, 4000,
                 )
             except Exception:
@@ -298,9 +303,32 @@ class EasyCaptureApp(QObject):
         self.window.refresh(self.settings, self.hotkey_failures)
         if "theme" in changes:
             self._apply_theme()
+        if "language" in changes:
+            QTimer.singleShot(0, self._apply_language)  # lo pide un botón de la ventana que se va a rehacer
 
     def _apply_theme(self) -> None:
         motion.swap(self.window.root, lambda: theme.apply(self.qapp, self.settings.theme))
+
+    def _apply_language(self) -> None:
+        """Rehace lo que está a la vista con el idioma nuevo. Un editor con cambios sin guardar se deja como está."""
+        if language() == set_language(self.settings.language):
+            return
+        install_qt_translations(self.qapp, language())
+        self.toasts.dismiss()
+        self.window.rebuild()
+        self.window.set_capturing(self._busy)
+        if self._tray is not None:
+            self._fill_tray_menu()
+            self._refresh_mode_state()
+        self._sync_recording_ui(self._recorder is not None)
+        for path, editor in list(self._editors.items()):
+            if editor.untouched:
+                place = editor.saveGeometry()
+                editor.close()
+                self.open_editor(path)
+                if path in self._editors:
+                    self._editors[path].restoreGeometry(place)
+                self.window.activateWindow()
 
     def _theme_changed(self) -> None:
         self.window.sync_theme()
@@ -318,7 +346,7 @@ class EasyCaptureApp(QObject):
     def _refresh_mode_state(self) -> None:
         state = browser.get_capture_browser_state()
         if self._tray_mode_action is not None:
-            self._tray_mode_action.setText("Cerrar modo captura" if state else "Abrir modo captura")
+            self._tray_mode_action.setText(tr("Cerrar modo captura") if state else tr("Abrir modo captura"))
 
     def _poll_mode_state(self) -> None:
         if self.window.isVisible():
@@ -328,10 +356,10 @@ class EasyCaptureApp(QObject):
         if self._mode_loading:
             return
         self._mode_loading = True
-        self.window.set_status("Abriendo el navegador en modo captura…", "")
+        self.window.set_status(tr("Abriendo el navegador en modo captura…"), "")
         self.toasts.show_info(
-            "Abriendo modo captura…",
-            "Se abrirá un navegador aparte con su propio perfil. Navega a la página que quieras capturar.",
+            tr("Abriendo modo captura…"),
+            tr("Se abrirá un navegador aparte con su propio perfil. Navega a la página que quieras capturar."),
             timeout_ms=3000, icon_name="sparkle",
         )
         settings_snapshot = replace(self.settings)
@@ -345,7 +373,7 @@ class EasyCaptureApp(QObject):
             except browser.BrowserError as exc:
                 err = str(exc)
             except Exception as exc:  # pragma: no cover
-                err = f"No se pudo abrir el navegador en modo captura: {exc}"
+                err = tr("No se pudo abrir el navegador en modo captura: {error}", error=exc)
             self.mode_launched.emit(state, msg, err)
 
         threading.Thread(target=work, daemon=True, name="EasyCaptureMode").start()
@@ -362,18 +390,18 @@ class EasyCaptureApp(QObject):
         self.window.set_status(msg, "ok")
         if state:
             self.toasts.show_info(
-                "Modo captura listo",
-                f"{state.get('name', 'Navegador')} abierto (puerto {state.get('port', '')}). "
-                "Abre la web y usa el atajo de «Pantalla con scroll».",
+                tr("Modo captura listo"),
+                tr("{browser} abierto (puerto {port}). Abre la web y usa el atajo de «Pantalla con scroll».",
+                   browser=state.get("name", tr("Navegador")), port=state.get("port", "")),
                 timeout_ms=4500, icon_name="sparkle",
             )
 
     def close_capture_browser(self) -> None:
         closed = browser.close_capture_browser()
         self._refresh_mode_state()
-        self.window.set_status("Navegador en modo captura cerrado." if closed else "El modo captura ya estaba cerrado.", "")
+        self.window.set_status(tr("Navegador en modo captura cerrado.") if closed else tr("El modo captura ya estaba cerrado."), "")
         if closed:
-            self.toasts.show_info("Modo captura cerrado", "", timeout_ms=1800, icon_name="check")
+            self.toasts.show_info(tr("Modo captura cerrado"), "", timeout_ms=1800, icon_name="check")
 
     # --- capturas ---------------------------------------------------------------------
     def request_capture(self, kind: str) -> None:
@@ -417,12 +445,13 @@ class EasyCaptureApp(QObject):
 
     def _show_countdown(self) -> None:
         self.toasts.show_info(
-            f"{'Grabando' if self._pending_kind == 'video' else 'Capturando'} en {self._countdown_left} s…",
-            ("Deja delante la web o el documento y suelta el ratón. Se desplazará solo."
+            tr("Grabando en {seconds} s…" if self._pending_kind == "video" else "Capturando en {seconds} s…",
+               seconds=self._countdown_left),
+            (tr("Deja delante la web o el documento y suelta el ratón. Se desplazará solo.")
              if self._pending_kind == "scroll" else
-             f"Para terminar pulsa «Detener»{self._stop_hint()}."
+             self._stop_hint()
              if self._pending_kind == "video" else
-             "Coloca la pantalla como quieras: la captura se hará automáticamente."),
+             tr("Coloca la pantalla como quieras: la captura se hará automáticamente.")),
             timeout_ms=1500, icon_name="camera", animate=False,
         )
 
@@ -497,11 +526,11 @@ class EasyCaptureApp(QObject):
 
     def _copy_color(self, text: str) -> None:
         self.qapp.clipboard().setText(text)
-        self.window.set_status(f"Color copiado: {text}", "ok")
+        self.window.set_status(tr("Color copiado: {text}", text=text), "ok")
 
     def _on_region_cancelled(self) -> None:
         self._restore_main()
-        self.window.set_status("Captura cancelada.", "")
+        self.window.set_status(tr("Captura cancelada."), "")
 
     def _run_worker(self, kind: str, extra: dict) -> None:
         settings_snapshot = replace(self.settings)
@@ -518,8 +547,8 @@ class EasyCaptureApp(QObject):
             except Exception as exc:  # pragma: no cover
                 _log("worker unexpected error", repr(exc))
                 outcome = CaptureOutcome(
-                    ok=False, kind=kind, label=config.KIND_LABELS.get(kind, "Captura"),
-                    error=f"Error inesperado al capturar: {exc}", code="unexpected",
+                    ok=False, kind=kind, label=config.kind_label(kind),
+                    error=tr("Error inesperado al capturar: {error}", error=exc), code="unexpected",
                 )
             _log("outcome", outcome.ok, outcome.code, outcome.path, f"{outcome.elapsed:.2f}s", outcome.method)
             self.capture_finished.emit(outcome)
@@ -545,19 +574,20 @@ class EasyCaptureApp(QObject):
             if self.settings.play_sound:
                 sound.play_capture_sound(True)
             note = " ".join(filter(None, (outcome.warning, outcome.hint)))
-            self.window.set_status(" · ".join(filter(None, ("Captura copiada al portapapeles, sin guardar", note))), "ok")
+            self.window.set_status(" · ".join(filter(None, (tr("Captura copiada al portapapeles, sin guardar"), note))), "ok")
             if self.settings.show_toast or outcome.warning:
-                self.toasts.show_info("Copiada al portapapeles", note or "Pégala con Ctrl+V. No se ha guardado archivo.",
+                self.toasts.show_info(tr("Copiada al portapapeles"), note or tr("Pégala con Ctrl+V. No se ha guardado archivo."),
                                       timeout_ms=5000 if note else 2500, icon_name="copy")
         elif outcome.ok:
             _log("capture ok", outcome.path)
             if self.settings.play_sound and outcome.kind != "joined":
                 sound.play_capture_sound(True)
             self.window.set_recent(config.load_history())
-            done = {"video": "guardado", "joined": "guardadas"}.get(outcome.kind, "guardada")
-            bits = [f"«{outcome.label}» {done}: {outcome.filename}"]
+            done = {"video": "«{label}» guardado: {name}", "joined": "«{label}» guardadas: {name}"}.get(
+                outcome.kind, "«{label}» guardada: {name}")
+            bits = [tr(done, label=outcome.label, name=outcome.filename)]
             if outcome.clip:
-                bits.append("copiadas al portapapeles" if outcome.kind == "joined" else "copiada al portapapeles")
+                bits.append(tr("copiadas al portapapeles") if outcome.kind == "joined" else tr("copiada al portapapeles"))
             bits += filter(None, (outcome.warning, outcome.hint))
             self.window.set_status(" · ".join(bits), "ok")
             if self.settings.show_toast and outcome.action != "edit":
@@ -579,8 +609,8 @@ class EasyCaptureApp(QObject):
     # --- vídeo ------------------------------------------------------------------------
     def _stop_hint(self) -> str:
         if not self.settings.hotkeys_enabled or "video" in self.hotkey_failures:
-            return ""
-        return f" o {self.settings.hotkeys.get('video', '')}"
+            return tr("Para terminar pulsa «Detener».")
+        return tr("Para terminar pulsa «Detener» o {combo}.", combo=combo_text(self.settings.hotkeys.get("video", "")))
 
     def toggle_recording(self) -> None:
         """Botón y bandeja: pregunta las opciones, o detiene la grabación en curso."""
@@ -612,7 +642,7 @@ class EasyCaptureApp(QObject):
             if result is None:
                 self._pending_kind = None
                 self._restore_main()
-                self.window.set_status("Grabación cancelada.", "")
+                self.window.set_status(tr("Grabación cancelada."), "")
             else:
                 self._remember_region(result[1])
                 begin(result[1])
@@ -637,7 +667,7 @@ class EasyCaptureApp(QObject):
             )
         except Exception as exc:
             _log("recording failed to start", repr(exc))
-            text = str(exc) if isinstance(exc, RecorderError) else f"No se pudo iniciar la grabación: {exc}"
+            text = str(exc) if isinstance(exc, RecorderError) else tr("No se pudo iniciar la grabación: {error}", error=exc)
             self._on_recording_finished(RecordingResult(error=text))
             return
         self._recorder = recorder
@@ -660,9 +690,9 @@ class EasyCaptureApp(QObject):
     def _sync_recording_ui(self, recording: bool) -> None:
         self.window.set_recording(recording)
         if self._tray is not None:
-            self._tray_video_action.setText("Detener grabación" if recording else "Grabar vídeo…")
-            self._tray.setToolTip("Easy Capture — grabando vídeo" if recording
-                                  else "Easy Capture — capturas y páginas completas")
+            self._tray_video_action.setText(tr("Detener grabación") if recording else tr("Grabar vídeo…"))
+            self._tray.setToolTip(tr("Easy Capture — grabando vídeo") if recording
+                                  else tr("Easy Capture — capturas y páginas completas"))
 
     def _on_recording_finished(self, result: RecordingResult) -> None:
         self._recorder = None
@@ -683,7 +713,7 @@ class EasyCaptureApp(QObject):
         path = os.path.normpath(path)
         if not os.path.exists(path):
             self.toasts.show_error(
-                CaptureOutcome(ok=False, kind="window", error="La captura ya no existe en disco.", code="missing"),
+                CaptureOutcome(ok=False, kind="window", error=tr("La captura ya no existe en disco."), code="missing"),
             )
             self.window.set_recent(config.load_history())
             return
@@ -692,7 +722,7 @@ class EasyCaptureApp(QObject):
                 os.startfile(path)  # type: ignore[attr-defined]
             except OSError as exc:
                 _log("play failed", repr(exc))
-                self.window.set_status("No hay ninguna aplicación para reproducir el vídeo.", "error")
+                self.window.set_status(tr("No hay ninguna aplicación para reproducir el vídeo."), "error")
             return
         existing = self._editors.get(path)
         if existing is not None:
@@ -721,8 +751,8 @@ class EasyCaptureApp(QObject):
     def open_image(self) -> None:
         """Elige una imagen cualquiera del equipo y la abre en el editor."""
         path, _filter = QFileDialog.getOpenFileName(
-            self.window if self.window.isVisible() else None, "Abrir una imagen",
-            os.path.expanduser("~\\Pictures"), PICTURE_FILTER)
+            self.window if self.window.isVisible() else None, tr("Abrir una imagen"),
+            os.path.expanduser("~\\Pictures"), tr(PICTURE_FILTER))
         if path:
             self.open_image_file(path)
 
@@ -735,27 +765,28 @@ class EasyCaptureApp(QObject):
             image = load_qimage(path)
         except OSError:
             image = QImage()
-        self._open_picture(image, os.path.basename(path), f"No se pudo abrir «{os.path.basename(path)}» como imagen.")
+        self._open_picture(image, os.path.basename(path), tr("No se pudo abrir «{name}» como imagen.", name=os.path.basename(path)))
 
     def open_practice(self) -> None:
         """La imagen inventada de los tutoriales; si ya se abrió, se sigue con esa copia."""
-        title = "Imagen de práctica"
+        title = tr("Imagen de práctica")
         used = next((e["path"] for e in config.load_history() if e.get("title") == title and os.path.exists(e["path"])), "")
         if used:
             self.open_editor(used)
         else:
-            self._open_picture(QImage(str(paths.resource_path("assets", "practica.png"))), title,
-                               "No se encuentra la imagen de práctica.")
+            name = "practica_en.png" if language() == "en" else "practica.png"
+            self._open_picture(QImage(str(paths.resource_path("assets", name))), title,
+                               tr("No se encuentra la imagen de práctica."))
 
     def open_clipboard_image(self) -> None:
         image = picture_from_mime(self.qapp.clipboard().mimeData())
         self._open_picture(framing.flatten(image) if image is not None else QImage(), "",
-                           "No hay ninguna imagen en el portapapeles.")
+                           tr("No hay ninguna imagen en el portapapeles."))
 
     def _open_picture(self, image: QImage, title: str, problem: str) -> None:
         """Se trabaja sobre una copia en la carpeta de capturas: el original no se toca."""
         if image.isNull():
-            outcome = CaptureOutcome(ok=False, kind="opened", label="Abrir imagen", error=problem, code="bad_image")
+            outcome = CaptureOutcome(ok=False, kind="opened", label=tr("Abrir imagen"), error=problem, code="bad_image")
         else:
             outcome = capture_service.open_image(qimage_to_pil(image), title, self.settings, _log)
         if not outcome.ok:
@@ -764,7 +795,7 @@ class EasyCaptureApp(QObject):
             return
         self.window.set_recent(config.load_history())
         self.window.set_status(" ".join(filter(None, (
-            f"Abierta una copia: {outcome.filename}. La imagen original no cambia.", outcome.warning))), "ok")
+            tr("Abierta una copia: {name}. La imagen original no cambia.", name=outcome.filename), outcome.warning))), "ok")
         self.open_editor(outcome.path)
 
     def _forget_editor(self, path: str) -> None:
@@ -776,13 +807,13 @@ class EasyCaptureApp(QObject):
         path = os.path.normpath(path)
         image = QImage(path)
         if image.isNull():
-            self.window.set_status("No se pudo abrir la captura para fijarla.", "error")
+            self.window.set_status(tr("No se pudo abrir la captura para fijarla."), "error")
             return
         self.pins.pin(image, path)
 
     def _copy_image(self, image: QImage) -> None:
         ok = winapi.set_clipboard_image(qimage_to_pil(image))
-        self.window.set_status("Imagen copiada al portapapeles" if ok else "No se pudo copiar la imagen al portapapeles.",
+        self.window.set_status(tr("Imagen copiada al portapapeles") if ok else tr("No se pudo copiar la imagen al portapapeles."),
                                "ok" if ok else "error")
 
     def join_captures(self, chosen: str | list[str] = "", options: dict | None = None) -> None:
@@ -800,7 +831,7 @@ class EasyCaptureApp(QObject):
         if self._busy:
             return
         self._set_busy(True)
-        self.window.set_status("Uniendo las capturas…", "busy")
+        self.window.set_status(tr("Uniendo las capturas…"), "busy")
         settings = replace(self.settings)
         threading.Thread(
             target=lambda: self.capture_finished.emit(capture_service.join_captures(files, options, settings, _log)),
@@ -820,13 +851,13 @@ class EasyCaptureApp(QObject):
         def done(text, error: str) -> None:
             self.window.set_status("", "")
             if error:
-                dialogs.show_error(self.window, "No se pudo leer el texto", error)
+                dialogs.show_error(self.window, tr("No se pudo leer el texto"), error)
             elif not text:
-                dialogs.show_info(self.window, "Sin texto", "No se ha encontrado texto en esta captura.")
+                dialogs.show_info(self.window, tr("Sin texto"), tr("No se ha encontrado texto en esta captura."))
             else:
                 TextDialog(text, self.window).exec()
 
-        self.window.set_status("Leyendo el texto de la captura…", "ok")
+        self.window.set_status(tr("Leyendo el texto de la captura…"), "ok")
         ReadTask(work, done, self)
 
     def read_qr(self, path: str) -> None:
@@ -842,13 +873,13 @@ class EasyCaptureApp(QObject):
         def done(codes, error: str) -> None:
             self.window.set_status("", "")
             if error:
-                dialogs.show_error(self.window, "No se pudo leer el código", error)
+                dialogs.show_error(self.window, tr("No se pudo leer el código"), error)
             elif not codes:
-                dialogs.show_info(self.window, "Sin códigos QR", "No se ha encontrado ningún código QR en esta captura.")
+                dialogs.show_info(self.window, tr("Sin códigos QR"), tr("No se ha encontrado ningún código QR en esta captura."))
             else:
                 QrDialog(codes, self.window).exec()
 
-        self.window.set_status("Buscando códigos QR…", "ok")
+        self.window.set_status(tr("Buscando códigos QR…"), "ok")
         ReadTask(work, done, self)
 
     @staticmethod
@@ -861,7 +892,7 @@ class EasyCaptureApp(QObject):
             data = QMimeData()
             data.setUrls([QUrl.fromLocalFile(path)])
             self.qapp.clipboard().setMimeData(data)
-            self.window.set_status(f"Vídeo copiado al portapapeles: {os.path.basename(path)}", "ok")
+            self.window.set_status(tr("Vídeo copiado al portapapeles: {name}", name=os.path.basename(path)), "ok")
             return
         try:
             from PIL import Image
@@ -873,9 +904,9 @@ class EasyCaptureApp(QObject):
             _log("copy failed", repr(exc))
             ok = False
         if ok:
-            self.window.set_status(f"Imagen copiada al portapapeles: {os.path.basename(path)}", "ok")
+            self.window.set_status(tr("Imagen copiada al portapapeles: {name}", name=os.path.basename(path)), "ok")
         else:
-            self.window.set_status("No se pudo copiar la imagen al portapapeles.", "error")
+            self.window.set_status(tr("No se pudo copiar la imagen al portapapeles."), "error")
 
     def delete_capture(self, path: str, confirm: bool = True) -> None:
         path = os.path.normpath(path)
@@ -890,8 +921,8 @@ class EasyCaptureApp(QObject):
             parent = self.window
         if confirm:
             if not dialogs.ask_delete(
-                parent, "Eliminar captura",
-                f"¿Eliminar esta captura?\n\n{os.path.basename(path)}\n\nEl archivo se enviará a la papelera de reciclaje.",
+                parent, tr("Eliminar captura"),
+                tr("¿Eliminar esta captura?\n\n{name}\n\nEl archivo se enviará a la papelera de reciclaje.", name=os.path.basename(path)),
             ):
                 return
         ok = _send_to_recycle_bin(path)
@@ -904,7 +935,7 @@ class EasyCaptureApp(QObject):
             except OSError:
                 ok = False
         if not ok:
-            self.window.set_status("No se pudo eliminar la captura.", "error")
+            self.window.set_status(tr("No se pudo eliminar la captura."), "error")
             return
         capture_service.remove_capture(path, delete_file=False)
         if editor is not None:
@@ -915,7 +946,7 @@ class EasyCaptureApp(QObject):
             except RuntimeError:
                 pass
         self.window.set_recent(config.load_history())
-        self.window.set_status(f"Captura eliminada: {os.path.basename(path)}", "ok")
+        self.window.set_status(tr("Captura eliminada: {name}", name=os.path.basename(path)), "ok")
 
     def reveal_in_folder(self, path: str) -> None:
         norm = os.path.normpath(path)
@@ -936,7 +967,7 @@ class EasyCaptureApp(QObject):
             os.startfile(str(folder))  # type: ignore[attr-defined]
         except Exception as exc:
             _log("open_folder failed", repr(exc))
-            self.window.set_status(f"No se pudo abrir la carpeta: {folder}", "error")
+            self.window.set_status(tr("No se pudo abrir la carpeta: {folder}", folder=folder), "error")
 
     # --- salida -------------------------------------------------------------------------
     def quit_app(self) -> None:
@@ -1050,7 +1081,7 @@ def parse_args(argv: list[str]) -> tuple[bool, str, bool]:
     while i < len(argv):
         arg = argv[i]
         if arg in ("-h", "--help", "/?"):
-            print(_USAGE)
+            print(tr(_USAGE))
             return minimized, capture, True
         if arg == "--version":
             print(f"Easy Capture {__version__}")
@@ -1059,22 +1090,22 @@ def parse_args(argv: list[str]) -> tuple[bool, str, bool]:
             minimized = True
         elif arg == "--capture":
             if i + 1 >= len(argv):
-                print(_USAGE)
+                print(tr(_USAGE))
                 return minimized, capture, True
             kind = _CAPTURE_ALIASES.get(argv[i + 1].lower())
             if kind is None:
-                print(f"Tipo de captura desconocido: {argv[i + 1]}\n\n{_USAGE}")
+                print(tr("Tipo de captura desconocido: {kind}", kind=argv[i + 1]), tr(_USAGE), sep="\n\n")
                 return minimized, capture, True
             capture = kind
             i += 1
         elif arg.startswith("--capture="):
             kind = _CAPTURE_ALIASES.get(arg.split("=", 1)[1].lower())
             if kind is None:
-                print(f"Tipo de captura desconocido: {arg.split('=', 1)[1]}\n\n{_USAGE}")
+                print(tr("Tipo de captura desconocido: {kind}", kind=arg.split("=", 1)[1]), tr(_USAGE), sep="\n\n")
                 return minimized, capture, True
             capture = kind
         elif arg.startswith("--"):
-            print(f"Opción desconocida: {arg}\n\n{_USAGE}")
+            print(tr("Opción desconocida: {option}", option=arg), tr(_USAGE), sep="\n\n")
             return minimized, capture, True
         i += 1
     return minimized, capture, False
@@ -1108,27 +1139,29 @@ def _attach_console_if_frozen() -> None:
         pass
 
 
-def install_spanish_translations(qapp: QApplication) -> bool:
-    """Carga las traducciones de Qt al español (botones estándar, menús contextuales de
-    los campos de texto, diálogos nativos de Qt...). Devuelve True si se cargaron."""
+def install_qt_translations(qapp: QApplication, code: str) -> bool:
+    """Pone los textos propios de Qt (botones estándar, menús contextuales de los campos de texto, diálogos...)
+    en ese idioma. En inglés no hacen falta archivos. Devuelve True si se cargaron."""
     try:
         from PySide6.QtCore import QLibraryInfo, QTranslator
 
-        tr_dir = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+        for old in getattr(qapp, "_easy_capture_translators", []):
+            qapp.removeTranslator(old)
+        folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
         loaded: list[QTranslator] = []
-        for name in ("qtbase_es.qm", "qt_es.qm"):
-            path = os.path.join(tr_dir, name)
+        for name in ("qtbase_es.qm", "qt_es.qm") if code == "es" else ():
+            path = os.path.join(folder, name)
             if not os.path.isfile(path):
                 continue
-            tr = QTranslator(qapp)
-            if tr.load(path):
-                qapp.installTranslator(tr)
-                loaded.append(tr)
+            translator = QTranslator(qapp)
+            if translator.load(path):
+                qapp.installTranslator(translator)
+                loaded.append(translator)
         # Los traductores deben seguir vivos mientras viva la aplicación
         qapp._easy_capture_translators = loaded  # type: ignore[attr-defined]
-        return bool(loaded and any(not tr.isEmpty() for tr in loaded))
+        return bool(loaded and any(not t.isEmpty() for t in loaded))
     except Exception as exc:  # pragma: no cover
-        _log("install_spanish_translations failed", repr(exc))
+        _log("install_qt_translations failed", repr(exc))
         return False
 
 
@@ -1140,6 +1173,7 @@ def main(argv: list[str] | None = None) -> int:
         from .selftest import run_selftest
 
         return run_selftest()
+    set_language(config.load_settings().language)
     minimized, capture_on_start, should_exit = parse_args(list(argv))
     if should_exit:
         return 0
@@ -1157,8 +1191,7 @@ def main(argv: list[str] | None = None) -> int:
     qapp.setOrganizationName(APP_ID)
     qapp.setApplicationVersion(__version__)
     qapp.setQuitOnLastWindowClosed(False)
-    # Textos propios de Qt en español (botones Sí/No/Aceptar/Cancelar, menús contextuales...)
-    install_spanish_translations(qapp)
+    install_qt_translations(qapp, language())
     try:
         theme.apply(qapp, config.load_settings().theme)
     except Exception:

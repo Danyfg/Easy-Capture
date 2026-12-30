@@ -15,8 +15,9 @@ from PySide6.QtWidgets import (
 )
 
 from .. import config
+from ..i18n import tr
 from . import icons, theme
-from .guide_text import TOPICS, Lesson, Topic
+from .guide_text import Lesson, Topic, topics
 from .motion import Glide, Tween, reduced, swap
 from .theme import head_font, qcolor
 from .widgets import KeyCaps, combo_text, make_button, make_label
@@ -240,7 +241,7 @@ class _LessonBox(QWidget):
             self.steps = _Steps(lesson.steps)
             self.steps.shown.connect(self.shown)
             bl.addWidget(self.steps)
-        keys = tuple((text, "") for text in config.HOTKEY_LABELS.values()) if lesson.all_hotkeys else lesson.keys
+        keys = tuple((tr(text), "") for text in config.HOTKEY_LABELS.values()) if lesson.all_hotkeys else lesson.keys
         if keys:
             self.table = _KeyTable(keys)
             bl.addWidget(self.table)
@@ -304,7 +305,7 @@ class _TopicPage(QScrollArea):
         if following:
             row = QHBoxLayout()
             row.setContentsMargins(INSET - 9, 0, INSET, 0)
-            self.btn_next = make_button(f"Siguiente: {following}", "flat", "chevron-right")
+            self.btn_next = make_button(tr("Siguiente: {following}", following=following), "flat", "chevron-right")
             self.btn_next.clicked.connect(self.next_requested)
             row.addWidget(self.btn_next)
             row.addStretch(1)
@@ -369,9 +370,10 @@ class GuidePage(QStackedWidget):
 
     def _page(self, key: str) -> _TopicPage:
         if key not in self.pages:
-            index = next(i for i, topic in enumerate(TOPICS) if topic.key == key)
-            following = TOPICS[index + 1] if index + 1 < len(TOPICS) else None
-            page = _TopicPage(TOPICS[index], following.name if following else "")
+            all_topics = topics()
+            index = next(i for i, topic in enumerate(all_topics) if topic.key == key)
+            following = all_topics[index + 1] if index + 1 < len(all_topics) else None
+            page = _TopicPage(all_topics[index], following.name if following else "")
             page.shown.connect(self.shown)
             page.action.connect(self.action)
             if following:

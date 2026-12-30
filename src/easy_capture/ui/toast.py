@@ -8,6 +8,7 @@ from PySide6.QtCore import QElapsedTimer, QObject, QPoint, QRectF, QTimer, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from ..i18n import language, tr
 from ..video_recorder import format_duration
 from . import icons
 from .motion import ENTER, Tween
@@ -109,7 +110,7 @@ class Toast(QWidget):
         self._actions.setContentsMargins(0, 0, 0, 0)
         self._actions.setSpacing(2)
         root.addLayout(self._actions)
-        self.btn_close = make_button("", "icon", "close", self.card, tip="Cerrar aviso", color="float_text", size=16)
+        self.btn_close = make_button("", "icon", "close", self.card, tip=tr("Cerrar aviso"), color="float_text", size=16)
         self.btn_close.setFixedSize(28, 28)
         self.btn_close.clicked.connect(lambda: self.dismiss())
         self.bar = _TimeBar(self.card)
@@ -305,35 +306,35 @@ class ToastManager(QObject):
         body = f"{size_text(outcome.width, outcome.height)} px"
         if video:
             body = f"{format_duration(outcome.duration)} · {body}"
-        body += "\nLista para pegar con Ctrl+V" if outcome.clip and not video else f"\n{outcome.filename}"
+        body += "\n" + tr("Lista para pegar con Ctrl+V") if outcome.clip and not video else f"\n{outcome.filename}"
         self.toast.set_content(
-            "Vídeo guardado" if video else outcome.label if outcome.kind == "joined" else f"{outcome.label} capturada",
+            tr("Vídeo guardado") if video else outcome.label if outcome.kind == "joined" else tr("{label} capturada", label=outcome.label),
             body,
             thumb_path=outcome.thumb or outcome.path,
             extra=outcome.warning or outcome.hint or "",
             extra_object="warn" if outcome.warning else "note",
             actions=[
-                ("Copiar", "copy", on_copy),
-                ("Reproducir", "play", on_open) if video else ("Editar", "pen", on_open),
-                *([] if video else [("Fijar", "pin", on_pin)]),
-                ("Abrir carpeta", "folder", on_folder),
+                (tr("Copiar"), "copy", on_copy),
+                (tr("Reproducir"), "play", on_open) if video else (tr("Editar"), "pen", on_open),
+                *([] if video else [(tr("Fijar"), "pin", on_pin)]),
+                (tr("Abrir carpeta"), "folder", on_folder),
             ],
         )
         self._popup(7000)
 
     def show_exported(self, path: str, on_open: Callable[[], None], on_folder: Callable[[], None]) -> None:
         size = os.path.getsize(path) / 1024
-        text = f"{size / 1024:.1f} MB".replace(".", ",") if size >= 1024 else f"{max(1, round(size))} KB"
+        text = (f"{size / 1024:.1f}" if language() == "en" else f"{size / 1024:.1f}".replace(".", ",")) + " MB" if size >= 1024 else f"{max(1, round(size))} KB"
         self.toast.set_content(
-            "Exportado", f"{text} · {os.path.basename(path)}", icon_name="export",
-            actions=[("Abrir", "open", on_open), ("Abrir carpeta", "folder", on_folder)],
+            tr("Exportado"), f"{text} · {os.path.basename(path)}", icon_name="export",
+            actions=[(tr("Abrir"), "open", on_open), (tr("Abrir carpeta"), "folder", on_folder)],
         )
         self._popup(5200)
 
     def show_color(self, hex_text: str, rgb_text: str, on_copy: Callable[[str], None]) -> None:
         self.toast.set_content(
-            f"{hex_text} copiado", rgb_text, icon_name="dropper",
-            actions=[("Copiar HEX", "copy", lambda: on_copy(hex_text)), ("Copiar RGB", "copy", lambda: on_copy(rgb_text))],
+            tr("{color} copiado", color=hex_text), rgb_text, icon_name="dropper",
+            actions=[(tr("Copiar HEX"), "copy", lambda: on_copy(hex_text)), (tr("Copiar RGB"), "copy", lambda: on_copy(rgb_text))],
         )
         # En lugar del icono, una muestra del color
         self.toast.thumb.clear()
@@ -342,8 +343,8 @@ class ToastManager(QObject):
 
     def show_error(self, outcome) -> None:
         self.toast.set_content(
-            {"video": "No se pudo grabar", "joined": "No se pudieron unir"}.get(outcome.kind, "No se pudo capturar"),
-            outcome.error or "Ha ocurrido un error inesperado.",
+            {"video": tr("No se pudo grabar"), "joined": tr("No se pudieron unir")}.get(outcome.kind, tr("No se pudo capturar")),
+            outcome.error or tr("Ha ocurrido un error inesperado."),
             icon_name="warning",
             icon_color="float_danger",
             extra=outcome.hint,

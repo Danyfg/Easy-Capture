@@ -7,6 +7,8 @@ from PIL import Image, ImageDraw, ImageFilter
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QTransform
 
+from .i18n import tr
+
 # Un color: liso. Varios: degradado en diagonal. Ninguno: transparente.
 BACKGROUNDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "transparent": ("Transparente", ()),
@@ -114,7 +116,7 @@ def apply(image: QImage, frame: dict | None) -> QImage:
     fmt = QImage.Format.Format_ARGB32_Premultiplied if clear else QImage.Format.Format_RGB888
     out = QImage(framed_size(size, frame), fmt)
     if out.isNull():
-        raise MemoryError("La imagen resultante es demasiado grande.")
+        raise MemoryError(tr("La imagen resultante es demasiado grande."))
     out.fill(Qt.GlobalColor.transparent if clear else Qt.GlobalColor.white)
     p = QPainter(out)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)

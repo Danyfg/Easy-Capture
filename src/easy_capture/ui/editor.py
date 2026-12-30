@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from .. import capture_service, config, edits, framing, ocr, qr, sensitive, winapi
 from ..exporter import IMAGE_FORMATS
+from ..i18n import tr
 from . import dialogs, theme
 from .editor_tools import COVER_TYPES, FILL_TYPES, PANELS, OptionsBar, ToolRail
 from .reading import QrDialog, ReadTask, TextDialog
@@ -56,7 +57,7 @@ def load_qimage(path: str) -> QImage:
     reader.setAutoTransform(True)
     img = reader.read()
     if img.isNull():
-        raise OSError(f"No se pudo leer la imagen: {path}")
+        raise OSError(tr("No se pudo leer la imagen: {path}", path=path))
     return framing.flatten(img)
 
 
@@ -77,7 +78,7 @@ def picture_data(image: QImage) -> str:
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     if not image.save(buffer, "PNG", 80):
-        raise OSError("No se pudo preparar la imagen.")
+        raise OSError(tr("No se pudo preparar la imagen."))
     return base64.b64encode(data.data()).decode("ascii")
 
 
@@ -1159,13 +1160,13 @@ class EditorCanvas(QWidget):
 
     def _ask_step_number(self, ann: dict) -> None:
         dialog = QInputDialog(self.window())
-        dialog.setWindowTitle("Numeración")
-        dialog.setLabelText("Número del círculo:")
+        dialog.setWindowTitle(tr("Numeración"))
+        dialog.setLabelText(tr("Número del círculo:"))
         dialog.setInputMode(QInputDialog.InputMode.IntInput)
         dialog.setIntRange(1, 999)
         dialog.setIntValue(ann["n"])
-        dialog.setOkButtonText("Aceptar")
-        dialog.setCancelButtonText("Cancelar")
+        dialog.setOkButtonText(tr("Aceptar"))
+        dialog.setCancelButtonText(tr("Cancelar"))
         theme.titlebar(dialog)
         if dialog.exec():
             self.set_step_number(ann, dialog.intValue())
@@ -1796,7 +1797,7 @@ class EditorWindow(QWidget):
         super().__init__(parent)
         self.path = path
         self.settings = settings
-        self.setWindowTitle(f"Easy Capture — {os.path.basename(path)}")
+        self.setWindowTitle(tr("Easy Capture — {name}", name=os.path.basename(path)))
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setMinimumSize(1100, 560)
         self.setAcceptDrops(True)
@@ -1811,7 +1812,7 @@ class EditorWindow(QWidget):
             saved = edits.load(path)
             self.image = saved.image if saved else load_qimage(path)
         except Exception as exc:
-            dialogs.show_error(self, "No se pudo abrir la imagen", f"No se pudo abrir la imagen:\n{exc}")
+            dialogs.show_error(self, tr("No se pudo abrir la imagen"), tr("No se pudo abrir la imagen:\n{error}", error=exc))
             QTimer.singleShot(0, self.close)
             self.image = QImage(10, 10, QImage.Format.Format_RGB888)
 
@@ -1879,9 +1880,9 @@ class EditorWindow(QWidget):
         lay.setContentsMargins(15, 4, 12, 4)
         lay.setSpacing(4)
 
-        self.btn_undo = make_button("", "icon", "undo", bar, tip="Deshacer", key="Ctrl + Z")
+        self.btn_undo = make_button("", "icon", "undo", bar, tip=tr("Deshacer"), key="Ctrl + Z")
         self.btn_undo.clicked.connect(self.canvas.undo)
-        self.btn_redo = make_button("", "icon", "redo", bar, tip="Rehacer", key="Ctrl + Y")
+        self.btn_redo = make_button("", "icon", "redo", bar, tip=tr("Rehacer"), key="Ctrl + Y")
         self.btn_redo.clicked.connect(self.canvas.redo)
         for i, btn in enumerate((self.btn_undo, self.btn_redo)):
             btn.setEnabled(False)
@@ -1927,15 +1928,15 @@ class EditorWindow(QWidget):
         options.remove.clicked.connect(self.canvas.delete_selected)
 
         lay.addSpacing(12)
-        self.btn_pin = make_button("", "icon", "pin", bar, tip="Fijar: dejarla flotando encima de las demás ventanas")
+        self.btn_pin = make_button("", "icon", "pin", bar, tip=tr("Fijar: dejarla flotando encima de las demás ventanas"))
         self.btn_pin.clicked.connect(lambda: self.pin_requested.emit(self._flat(), self.path))
-        self.btn_print = make_button("", "icon", "print", bar, tip="Imprimir", key="Ctrl + P")
+        self.btn_print = make_button("", "icon", "print", bar, tip=tr("Imprimir"), key="Ctrl + P")
         self.btn_print.clicked.connect(self._print)
-        self.btn_export = make_button("", "icon", "export", bar, tip="Exportar: guardar una copia en PDF, JPG, WebP o PNG")
+        self.btn_export = make_button("", "icon", "export", bar, tip=tr("Exportar: guardar una copia en PDF, JPG, WebP o PNG"))
         self.btn_export.clicked.connect(self._show_export_menu)
-        self.btn_copy = make_button("Copiar", "flat", "copy", bar, tip="Copiar la imagen", key="Ctrl + C")
+        self.btn_copy = make_button(tr("Copiar"), "flat", "copy", bar, tip=tr("Copiar la imagen"), key="Ctrl + C")
         self.btn_copy.clicked.connect(self._copy)
-        self.btn_save = make_button("Guardar", "primary", "save", bar, tip="Guardar los cambios", key="Ctrl + S")
+        self.btn_save = make_button(tr("Guardar"), "primary", "save", bar, tip=tr("Guardar los cambios"), key="Ctrl + S")
         self.btn_save.clicked.connect(self._save)
         for btn in (self.btn_pin, self.btn_print, self.btn_export, self.btn_copy, self.btn_save):
             lay.addWidget(btn)
@@ -1944,7 +1945,7 @@ class EditorWindow(QWidget):
     def _fit_bar(self) -> None:
         """Si la ventana es estrecha, sobran por orden: «Copiar», el nombre de la herramienta y «Guardar»."""
         for level in range(4):
-            for btn, text, icon_name, last in ((self.btn_copy, "Copiar", "copy", 1), (self.btn_save, "Guardar", "save", 3)):
+            for btn, text, icon_name, last in ((self.btn_copy, tr("Copiar"), "copy", 1), (self.btn_save, tr("Guardar"), "save", 3)):
                 text = text if level < last else ""
                 if btn.text() != text:
                     btn.setText(text)
@@ -1976,30 +1977,30 @@ class EditorWindow(QWidget):
         lay.setContentsMargins(16, 0, 10, 2)
         lay.setSpacing(6)
         entry = next((e for e in config.load_history() if os.path.normcase(e.get("path", "")) == os.path.normcase(self.path)), {})
-        kind = config.KIND_LABELS.get(entry.get("kind", ""), "")
+        kind = tr(config.KIND_LABELS.get(entry.get("kind", ""), ""))
         name = make_label(f"{kind} · {format_when(entry.get('created'))}" if kind else os.path.basename(self.path), "muted", bar)
         name.setToolTip(self.path)
         lay.addWidget(name)
         lay.addSpacing(8)
         self.size_label = make_label("", "figure", bar)
-        self.size_label.setToolTip("Tamaño de la imagen al guardarla")
+        self.size_label.setToolTip(tr("Tamaño de la imagen al guardarla"))
         lay.addWidget(self.size_label)
         lay.addSpacing(10)
-        self.btn_folder = make_button("Abrir carpeta", "flat", "folder", bar, size=16)
+        self.btn_folder = make_button(tr("Abrir carpeta"), "flat", "folder", bar, size=16)
         self.btn_folder.clicked.connect(self._open_folder)
-        self.btn_delete = make_button("Eliminar", "warnFlat", "trash", bar, tip="Eliminar la captura", size=16)
+        self.btn_delete = make_button(tr("Eliminar"), "warnFlat", "trash", bar, tip=tr("Eliminar la captura"), size=16)
         self.btn_delete.clicked.connect(self._delete)
         lay.addWidget(self.btn_folder)
         lay.addWidget(self.btn_delete)
         lay.addStretch(1)
-        self.btn_fit = make_button("Ajustar", "flat", "fit", bar, tip="Ajustar a la ventana", size=16)
+        self.btn_fit = make_button(tr("Ajustar"), "flat", "fit", bar, tip=tr("Ajustar a la ventana"), size=16)
         self.btn_fit.clicked.connect(self.zoom_fit)
-        self.btn_zoom_out = make_button("", "icon", "minus", bar, tip="Alejar", key="Ctrl + rueda", size=16)
+        self.btn_zoom_out = make_button("", "icon", "minus", bar, tip=tr("Alejar"), key="Ctrl + rueda", size=16)
         self.btn_zoom_out.clicked.connect(lambda: self.zoom_step(1 / 1.25))
         self.info_label = make_label("", "figure", bar)
         self.info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.info_label.setFixedWidth(46)
-        self.btn_zoom_in = make_button("", "icon", "plus", bar, tip="Acercar", key="Ctrl + rueda", size=16)
+        self.btn_zoom_in = make_button("", "icon", "plus", bar, tip=tr("Acercar"), key="Ctrl + rueda", size=16)
         self.btn_zoom_in.clicked.connect(lambda: self.zoom_step(1.25))
         for widget in (self.btn_fit, self.btn_zoom_out, self.info_label, self.btn_zoom_in):
             if widget is not self.info_label:
@@ -2011,13 +2012,13 @@ class EditorWindow(QWidget):
 
     def _sync_crop_bar(self) -> None:
         rect = self.canvas.crop_rect()
-        self.crop_label.setText("Arrastra la zona" if rect is None else f"{size_text(rect.width(), rect.height())} px")
+        self.crop_label.setText(tr("Arrastra la zona") if rect is None else f"{size_text(rect.width(), rect.height())} px")
         self.btn_crop_apply.setEnabled(rect is not None)
 
     def _apply_crop(self) -> None:
         if self.canvas.apply_crop():
             size = self.canvas.image.size()
-            self._show_flash(f"Recortada a {size.width()} × {size.height()} px · Ctrl+Z para deshacer", 2600)
+            self._show_flash(tr("Recortada a {width} × {height} px · Ctrl+Z para deshacer", width=size.width(), height=size.height()), 2600)
         self._select_tool(None)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -2050,7 +2051,7 @@ class EditorWindow(QWidget):
 
     def _pick_custom_color(self) -> None:
         editing = self.canvas.is_editing_text()
-        col = QColorDialog.getColor(QColor(self.canvas.color), self, "Elegir color")
+        col = QColorDialog.getColor(QColor(self.canvas.color), self, tr("Elegir color"))
         if col.isValid():
             self._set_color(col.name())
         else:
@@ -2080,11 +2081,11 @@ class EditorWindow(QWidget):
         if canvas._sel is None:
             return
         menu = make_menu(self)
-        menu.addAction("Duplicar\tCtrl+D", canvas.duplicate_selected)
+        menu.addAction(tr("Duplicar\tCtrl+D"), canvas.duplicate_selected)
         menu.addSeparator()
         self._add_order(menu)
         menu.addSeparator()
-        menu.addAction("Eliminar\tSupr", canvas.delete_selected)
+        menu.addAction(tr("Eliminar\tSupr"), canvas.delete_selected)
         menu.exec(event.globalPos())
         menu.deleteLater()
 
@@ -2095,14 +2096,14 @@ class EditorWindow(QWidget):
         menu.deleteLater()
 
     def _add_order(self, menu) -> None:
-        for where, name in (("front", "Traer al frente\tCtrl+Mayús+RePág"), ("up", "Subir\tCtrl+RePág"),
-                            ("down", "Bajar\tCtrl+AvPág"), ("back", "Enviar al fondo\tCtrl+Mayús+AvPág")):
+        for where, name in (("front", tr("Traer al frente\tCtrl+Mayús+RePág")), ("up", tr("Subir\tCtrl+RePág")),
+                            ("down", tr("Bajar\tCtrl+AvPág")), ("back", tr("Enviar al fondo\tCtrl+Mayús+AvPág"))):
             menu.addAction(name, lambda w=where: self.canvas.reorder_selected(w))
 
     # --- relleno, girar e imágenes encima -----------------------------------------
     def _pick_fill(self) -> None:
         current = self.canvas.fill
-        col = QColorDialog.getColor(QColor(current if current.startswith("#") else self.canvas.color), self, "Color del relleno")
+        col = QColorDialog.getColor(QColor(current if current.startswith("#") else self.canvas.color), self, tr("Color del relleno"))
         if col.isValid():
             self._set_fill(col.name())
         else:
@@ -2122,7 +2123,7 @@ class EditorWindow(QWidget):
 
     def _add_picture(self, picture: QImage | None, center: QPointF | None = None, missing: str = "") -> None:
         if picture is None or picture.isNull():
-            self._show_flash(missing or "No se pudo leer la imagen", 3000)
+            self._show_flash(missing or tr("No se pudo leer la imagen"), 3000)
             return
         self._select_tool(None)
         if center is None:  # en el centro de lo que se ve
@@ -2133,17 +2134,17 @@ class EditorWindow(QWidget):
         except OSError as exc:
             self._show_flash(str(exc), 3000)
             return
-        self._show_flash("Arrástrala para moverla y tira de una esquina para cambiar su tamaño", 3000)
+        self._show_flash(tr("Arrástrala para moverla y tira de una esquina para cambiar su tamaño"), 3000)
 
     def _insert_picture(self) -> None:
-        path, _filter = QFileDialog.getOpenFileName(self, "Poner otra imagen encima", os.path.dirname(self.path), PICTURE_FILTER)
+        path, _filter = QFileDialog.getOpenFileName(self, tr("Poner otra imagen encima"), os.path.dirname(self.path), tr(PICTURE_FILTER))
         if path:
             reader = QImageReader(path)
             reader.setAutoTransform(True)
             self._add_picture(reader.read())
 
     def _paste_picture(self) -> None:
-        self._add_picture(picture_from_mime(QApplication.clipboard().mimeData()), missing="No hay ninguna imagen copiada")
+        self._add_picture(picture_from_mime(QApplication.clipboard().mimeData()), missing=tr("No hay ninguna imagen copiada"))
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasUrls() or event.mimeData().hasImage():
@@ -2253,7 +2254,7 @@ class EditorWindow(QWidget):
 
     def _pick_tone(self) -> None:
         current = self._frame_style["background"]
-        color = QColorDialog.getColor(QColor(current if current.startswith("#") else "#FFCF24"), self, "Color del fondo")
+        color = QColorDialog.getColor(QColor(current if current.startswith("#") else "#FFCF24"), self, tr("Color del fondo"))
         if color.isValid():
             self._change_frame(background=color.name())
         else:
@@ -2278,15 +2279,15 @@ class EditorWindow(QWidget):
             for button in readers:
                 button.setEnabled(True)
             if error:
-                dialogs.show_error(self, "No se pudo leer la imagen", error)
+                dialogs.show_error(self, tr("No se pudo leer la imagen"), error)
             elif self.canvas.image.cacheKey() != image.cacheKey():
-                self._show_flash("La imagen ha cambiado mientras se leía. Vuelve a intentarlo.", 3500)
+                self._show_flash(tr("La imagen ha cambiado mientras se leía. Vuelve a intentarlo."), 3500)
             else:
                 on_done(result)
 
         for button in readers:
             button.setEnabled(False)
-        self._show_flash("Leyendo la imagen…", 60000)
+        self._show_flash(tr("Leyendo la imagen…"), 60000)
         ReadTask(lambda: work(pil), finished, self)
 
     def _read_text(self) -> None:
@@ -2294,7 +2295,7 @@ class EditorWindow(QWidget):
             if text:
                 TextDialog(text, self).exec()
             else:
-                self._show_flash("No se ha encontrado texto en la imagen", 3000)
+                self._show_flash(tr("No se ha encontrado texto en la imagen"), 3000)
 
         self._run_reader(ocr.read_text, done)
 
@@ -2303,7 +2304,7 @@ class EditorWindow(QWidget):
             if codes:
                 QrDialog(codes, self).exec()
             else:
-                self._show_flash("No se ha encontrado ningún código QR en la imagen", 3000)
+                self._show_flash(tr("No se ha encontrado ningún código QR en la imagen"), 3000)
 
         self._run_reader(qr.read_codes, done)
 
@@ -2311,24 +2312,24 @@ class EditorWindow(QWidget):
         s = self.settings or config.Settings()
         types, words, style = sensitive.enabled(s.hide_skip), list(s.hide_words), s.hide_style
         if not types and not words:
-            dialogs.show_info(self, "Nada que ocultar",
-                              "No hay ningún tipo de dato elegido.\n\nActívalos en Ajustes → Datos sensibles.")
+            dialogs.show_info(self, tr("Nada que ocultar"),
+                              tr("No hay ningún tipo de dato elegido.\n\nActívalos en Ajustes → Datos sensibles."))
             return
 
         def done(matches: list) -> None:
             if not matches:
-                self._show_flash("No se han detectado datos sensibles. Repásalo tú también: puede escaparse alguno.", 5000)
+                self._show_flash(tr("No se han detectado datos sensibles. Repásalo tú también: puede escaparse alguno."), 5000)
                 return
             self._select_tool(None)
             self.canvas.add_covers([m.box for m in matches], style)
-            self._show_flash(f"Ocultado: {sensitive.summary(matches)}. Revisa que no falte nada y pulsa Guardar.", 7000)
+            self._show_flash(tr("Ocultado: {summary}. Revisa que no falte nada y pulsa Guardar.", summary=sensitive.summary(matches)), 7000)
 
         self._run_reader(lambda image: sensitive.find(image, types, words), done)
 
     def _show_export_menu(self) -> None:
         menu = make_menu(self)
         for ext, name in IMAGE_FORMATS.items():
-            menu.addAction(menu_icon("export"), f"{name} (*{ext})", lambda e=ext: self.export_requested.emit(self._flat(), e))
+            menu.addAction(menu_icon("export"), f"{tr(name)} (*{ext})", lambda e=ext: self.export_requested.emit(self._flat(), e))
         menu.exec(self.btn_export.mapToGlobal(self.btn_export.rect().bottomLeft()))
         menu.deleteLater()
 
@@ -2338,13 +2339,13 @@ class EditorWindow(QWidget):
     def _copy(self) -> None:
         flat = self._flat()
         ok = winapi.set_clipboard_image(qimage_to_pil(flat))
-        self._show_flash("Imagen copiada al portapapeles" if ok else "No se pudo copiar al portapapeles")
+        self._show_flash(tr("Imagen copiada al portapapeles") if ok else tr("No se pudo copiar al portapapeles"))
 
     def _save(self) -> None:
         flat = self._flat()
         ok = flat.save(self.path, "PNG", 80)  # 80: poca compresión, sin perder calidad
         if not ok:
-            dialogs.show_warning(self, "No se pudo guardar", f"No se pudo guardar la imagen en:\n{self.path}")
+            dialogs.show_warning(self, tr("No se pudo guardar"), tr("No se pudo guardar la imagen en:\n{path}", path=self.path))
             return
         self._dirty = False
         editable = self._keep_editable()
@@ -2355,9 +2356,9 @@ class EditorWindow(QWidget):
         self.saved.emit(self.path)
         self._apply_view()
         if editable:
-            self._show_flash("Cambios guardados")
+            self._show_flash(tr("Cambios guardados"))
         else:
-            self._show_flash("Imagen guardada, pero las anotaciones no se podrán cambiar cuando la cierres.", 5000)
+            self._show_flash(tr("Imagen guardada, pero las anotaciones no se podrán cambiar cuando la cierres."), 5000)
 
     def _keep_editable(self) -> bool:
         """Conserva aparte la imagen sin anotaciones, para poder cambiarlas otro día."""
@@ -2389,8 +2390,8 @@ class EditorWindow(QWidget):
             confirm = bool(getattr(self.settings, "confirm_delete", True))
         if confirm:
             if not dialogs.ask_delete(
-                self, "Eliminar captura",
-                f"¿Eliminar esta captura?\n\n{os.path.basename(self.path)}\n\nEl archivo se enviará a la papelera de reciclaje.",
+                self, tr("Eliminar captura"),
+                tr("¿Eliminar esta captura?\n\n{name}\n\nEl archivo se enviará a la papelera de reciclaje.", name=os.path.basename(self.path)),
             ):
                 return
         ok = _send_to_recycle_bin(self.path)
@@ -2401,12 +2402,17 @@ class EditorWindow(QWidget):
             except OSError:
                 ok = False
         if not ok:
-            dialogs.show_error(self, "No se pudo eliminar", "No se pudo eliminar el archivo.")
+            dialogs.show_error(self, tr("No se pudo eliminar"), tr("No se pudo eliminar el archivo."))
             return
         capture_service.remove_capture(self.path, delete_file=False)
         self._dirty = False
         self.deleted.emit(self.path)
         self.close()
+
+    @property
+    def untouched(self) -> bool:
+        """No hay nada que perder si se cierra y se vuelve a abrir."""
+        return not (self._dirty or self.canvas.is_editing_text())
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.canvas.finish_text()

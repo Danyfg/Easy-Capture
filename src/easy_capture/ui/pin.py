@@ -5,6 +5,7 @@ from PySide6.QtCore import QObject, QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QImage, QPainter, QPen
 from PySide6.QtWidgets import QMenu, QWidget
 
+from ..i18n import tr
 from . import theme
 from .widgets import make_button, make_menu, menu_icon, round_menu
 
@@ -24,15 +25,13 @@ class PinWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setWindowTitle("Captura fijada — Easy Capture")
+        self.setWindowTitle(tr("Captura fijada — Easy Capture"))
         self.setCursor(Qt.CursorShape.SizeAllCursor)
-        self.setToolTip("Arrastra para mover · Rueda: tamaño · Ctrl+rueda: transparencia · "
-                        "Clic derecho: más opciones · Esc: cerrar")
         self.image = image
         self.path = path
         self._grab: QPoint | None = None
         self._cache: QImage | None = None
-        self.btn_close = make_button("", "icon", "close", self, tip="Quitar", color="float_text", size=16)
+        self.btn_close = make_button("", "icon", "close", self, tip=tr("Quitar"), color="float_text", size=16)
         self.btn_close.setFixedSize(28, 28)
         self.btn_close.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_close.setStyleSheet(
@@ -90,6 +89,8 @@ class PinWindow(QWidget):
         self.btn_close.move(self.width() - self.btn_close.width() - 5, 5)
 
     def enterEvent(self, event) -> None:  # noqa: N802
+        self.setToolTip(tr("Arrastra para mover · Rueda: tamaño · Ctrl+rueda: transparencia · "
+                           "Clic derecho: más opciones · Esc: cerrar"))
         self.btn_close.show()
 
     def leaveEvent(self, event) -> None:  # noqa: N802
@@ -124,18 +125,18 @@ class PinWindow(QWidget):
 
     def build_menu(self) -> QMenu:
         menu = make_menu(self)
-        menu.addAction(menu_icon("copy"), "Copiar imagen", lambda: self.copy_requested.emit(self.image))
+        menu.addAction(menu_icon("copy"), tr("Copiar imagen"), lambda: self.copy_requested.emit(self.image))
         if self.path:
-            menu.addAction(menu_icon("pen"), "Abrir y editar", lambda: self.edit_requested.emit(self.path))
+            menu.addAction(menu_icon("pen"), tr("Abrir y editar"), lambda: self.edit_requested.emit(self.path))
         menu.addSeparator()
-        menu.addAction("Tamaño real", lambda: self.set_zoom(1.0))
-        sub = menu.addMenu("Opacidad")
+        menu.addAction(tr("Tamaño real"), lambda: self.set_zoom(1.0))
+        sub = menu.addMenu(tr("Opacidad"))
         round_menu(sub)
         for percent in OPACITIES:
             sub.addAction(f"{percent} %", lambda v=percent: self.set_opacity(v))
         menu.addSeparator()
-        menu.addAction(menu_icon("close"), "Quitar", self.close)
-        menu.addAction("Quitar todas", self.close_all_requested.emit)
+        menu.addAction(menu_icon("close"), tr("Quitar"), self.close)
+        menu.addAction(tr("Quitar todas"), self.close_all_requested.emit)
         return menu
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802

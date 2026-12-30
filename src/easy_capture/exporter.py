@@ -12,6 +12,7 @@ from PySide6.QtCore import QMarginsF, QRectF
 from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter, QPdfWriter
 
 from .framing import flatten
+from .i18n import tr
 
 IMAGE_FORMATS = {".pdf": "Documento PDF", ".jpg": "Imagen JPG", ".webp": "Imagen WebP", ".png": "Imagen PNG"}
 VIDEO_FORMATS = {".mp4": "Vídeo MP4", ".gif": "GIF animado"}
@@ -71,17 +72,17 @@ def paint_pages(device, image: QImage, first: int = 1, last: int = 0) -> int:
     parts = split_rows(image, rows)
     parts = parts[max(0, first - 1): last or None]
     if not parts:
-        raise ExportError("La captura no tiene tantas páginas.")
+        raise ExportError(tr("La captura no tiene tantas páginas."))
     painter = QPainter()
     if not painter.begin(device):
-        raise ExportError("No se pudo crear el documento.")
+        raise ExportError(tr("No se pudo crear el documento."))
     try:
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.setRenderHint(QPainter.RenderHint.LosslessImageRendering, True)
         width = image.width() * scale
         for i, (top, bottom) in enumerate(parts):
             if i and not device.newPage():
-                raise ExportError("No se pudo añadir una página al documento.")
+                raise ExportError(tr("No se pudo añadir una página al documento."))
             painter.drawImage(QRectF((area.width() - width) / 2, 0, width, (bottom - top) * scale), image,
                               QRectF(0, top, image.width(), bottom - top))
     finally:
@@ -114,7 +115,7 @@ def _write_image(image: QImage, target: str, ext: str) -> None:
     limit = _MAX_SIDE.get(ext)
     if limit and max(image.width(), image.height()) > limit:
         other = "JPG, PDF o PNG" if ext == ".webp" and max(image.width(), image.height()) <= 65535 else "PDF o PNG"
-        raise ExportError(f"La captura es demasiado larga para {ext[1:].upper()} (máximo {limit} px). Usa {other}.")
+        raise ExportError(tr("La captura es demasiado larga para {format} (máximo {limit} px). Usa {other}.", format=ext[1:].upper(), limit=limit, other=other))
     pil = _to_pil(flatten(image) if ext == ".jpg" else image)
     if ext == ".jpg":
         # Sin submuestreo de color: el texto de las capturas queda nítido
@@ -185,7 +186,7 @@ def _write_gif(source: str, target: str, progress: Callable[[float], None]) -> N
     for palette in _gif_frames(source, lambda v: progress(v * 0.4)):
         pass
     if palette is None:
-        raise ExportError("El vídeo no contiene imágenes.")
+        raise ExportError(tr("El vídeo no contiene imágenes."))
     with av.open(target, "w", format="gif", options={"loop": "0"}) as out:
         stream = None
         for index, frame in enumerate(_gif_frames(source, lambda v: progress(0.4 + v * 0.6), palette)):
@@ -196,7 +197,7 @@ def _write_gif(source: str, target: str, progress: Callable[[float], None]) -> N
             frame.pts, frame.time_base = index, 1 / GIF_FPS
             out.mux(stream.encode(frame))
         if stream is None:
-            raise ExportError("El vídeo no contiene imágenes.")
+            raise ExportError(tr("El vídeo no contiene imágenes."))
         out.mux(stream.encode(None))
 
 
@@ -210,9 +211,9 @@ def export(source: QImage | str, target: str, progress: Progress | None = None) 
     path = Path(target)
     ext = {".jpeg": ".jpg"}.get(path.suffix.lower(), path.suffix.lower())
     if ext not in (VIDEO_FORMATS if isinstance(source, str) else IMAGE_FORMATS):
-        raise ExportError(f"Formato no compatible: {path.suffix}")
+        raise ExportError(tr("Formato no compatible: {suffix}", suffix=path.suffix))
     if isinstance(source, str) and os.path.normcase(os.path.abspath(source)) == os.path.normcase(path.absolute()):
-        raise ExportError("Ese archivo es el propio vídeo original. Elige otro nombre o carpeta.")
+        raise ExportError(tr("Ese archivo es el propio vídeo original. Elige otro nombre o carpeta."))
 
     def step(value: float) -> None:
         if progress is not None and not progress(value):
@@ -231,8 +232,8 @@ def export(source: QImage | str, target: str, progress: Progress | None = None) 
             step(1.0)
             os.replace(temp, path)
         except PermissionError as exc:
-            raise ExportError("No se puede escribir ahí. Puede que el archivo esté abierto en otro programa "
-                              "o que la carpeta esté protegida.") from exc
+            raise ExportError(tr("No se puede escribir ahí. Puede que el archivo esté abierto en otro programa "
+                              "o que la carpeta esté protegida.")) from exc
     finally:
         temp.unlink(missing_ok=True)
     return str(path)

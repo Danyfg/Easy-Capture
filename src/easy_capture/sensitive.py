@@ -11,6 +11,7 @@ from typing import Iterable, Iterator
 from PIL import Image, ImageChops, ImageDraw
 
 from . import ocr
+from .i18n import tr
 from .ocr import Box, Line, Word
 
 # tipo -> (nombre en Ajustes, singular, plural)
@@ -478,5 +479,5 @@ def summary(matches: list[Match]) -> str:
         n = sum(m.kind == kind for m in matches)
         if n:
             one, many = TYPES[kind][1:] if kind in TYPES else ("palabra tuya", "palabras tuyas")
-            parts.append(f"{n} {one if n == 1 else many}")
-    return " y ".join(filter(None, (", ".join(parts[:-1]), parts[-1]))) if parts else ""
+            parts.append(f"{n} {tr(one if n == 1 else many)}")
+    return tr(" y ").join(filter(None, (", ".join(parts[:-1]), parts[-1]))) if parts else ""

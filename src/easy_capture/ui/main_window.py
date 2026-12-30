@@ -8,9 +8,10 @@ from PySide6.QtGui import QGuiApplication, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMainWindow, QStackedWidget, QVBoxLayout, QWidget
 
 from .. import config
+from ..i18n import tr
 from . import theme
 from .guide import GuidePage
-from .guide_text import TOPICS
+from .guide_text import topics
 from .mosaic import Mosaic, RecentCard
 from .motion import ENTER, Tween, swap
 from .nav import DELAYS, DelayRuler, MiniKey, NavList, NavRow
@@ -36,7 +37,7 @@ class EmptyState(QWidget):
         lay.setSpacing(10)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         middle = Qt.AlignmentFlag.AlignHCenter
-        lay.addWidget(make_label("Aquí irán tus capturas", "title"), 0, middle)
+        lay.addWidget(make_label(tr("Aquí irán tus capturas"), "title"), 0, middle)
         lay.addSpacing(10)
         self.keys = KeyCaps("", 42, 17, joined=False, back="panel")
         lay.addWidget(self.keys, 0, middle)
@@ -44,18 +45,18 @@ class EmptyState(QWidget):
         self.text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text.setFixedWidth(360)
         lay.addWidget(self.text, 0, middle)
-        self.btn = make_button("Capturar una región", "tinted", "region")
+        self.btn = make_button(tr("Capturar una región"), "tinted", "region")
         self.btn.clicked.connect(self.capture_requested.emit)
         lay.addWidget(self.btn, 0, middle)
-        self.btn_guide = make_button("Ver los tutoriales", "flat", "book")
+        self.btn_guide = make_button(tr("Ver los tutoriales"), "flat", "book")
         self.btn_guide.clicked.connect(self.guide_requested.emit)
         lay.addWidget(self.btn_guide, 0, middle)
 
     def set_combo(self, combo: str) -> None:
         self.keys.set_combo(combo)
         self.keys.setVisible(bool(combo))
-        self.text.setText("Pulsa estas teclas desde cualquier programa y arrastra sobre lo que quieras guardar." if combo
-                          else "Elige una forma de capturar a la izquierda. Lo que guardes aparecerá aquí.")
+        self.text.setText(tr("Pulsa estas teclas desde cualquier programa y arrastra sobre lo que quieras guardar.") if combo
+                          else tr("Elige una forma de capturar a la izquierda. Lo que guardes aparecerá aquí."))
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = QPainter(self)
@@ -80,12 +81,12 @@ class JoinBar(QWidget):
         lay.setSpacing(8)
         self.label = ElidedLabel("strong", self)
         lay.addWidget(self.label, 1)
-        self.way = Segmented([("En columna", True), ("En fila", False)], self, floating=True, tip="Cómo se colocan")
-        self.gap = Segmented([("Juntas", 0), ("Separadas", 12)], self, floating=True, tip="Separación")
+        self.way = Segmented([(tr("En columna"), True), (tr("En fila"), False)], self, floating=True, tip=tr("Cómo se colocan"))
+        self.gap = Segmented([(tr("Juntas"), 0), (tr("Separadas"), 12)], self, floating=True, tip=tr("Separación"))
         self.btn_more = make_button("", "icon", "more", self, color="float_text",
-                                    tip="Más opciones: añadir archivos, igualar el tamaño, separación y fondo")
-        self.btn_cancel = make_button("Cancelar", "flat", "", self)
-        self.btn_join = make_button("Unir", "primary", "", self)
+                                    tip=tr("Más opciones: añadir archivos, igualar el tamaño, separación y fondo"))
+        self.btn_cancel = make_button(tr("Cancelar"), "flat", "", self)
+        self.btn_join = make_button(tr("Unir"), "primary", "", self)
         for widget in (self.way, self.gap, self.btn_more, self.btn_cancel, self.btn_join):
             lay.addWidget(widget)
         self._slide = Tween(self, lambda _v: self.place(), ENTER)
@@ -93,7 +94,7 @@ class JoinBar(QWidget):
         self.hide()
 
     def set_count(self, n: int) -> None:
-        self.label.setText("Elige al menos dos, en orden" if n < 2 else f"{n} elegidas")
+        self.label.setText(tr("Elige al menos dos, en orden") if n < 2 else tr("{n} elegidas", n=n))
         self.btn_join.setEnabled(n >= 2)
 
     def options(self) -> dict:
@@ -128,6 +129,15 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1136, 600)
         self.resize(1136, 612)
 
+        self._build()
+        self._status_timer = QTimer(self)
+        self._status_timer.setSingleShot(True)
+        self._status_timer.setInterval(12000)
+        self._status_timer.timeout.connect(lambda: self.set_status("", ""))
+        self._center_on_screen()
+
+    # --- construcción ---------------------------------------------------------
+    def _build(self) -> None:
         self.root = QWidget()
         self.root.setObjectName("root")
         self.setCentralWidget(self.root)
@@ -140,15 +150,26 @@ class MainWindow(QMainWindow):
         body.addWidget(self._build_content(), 1)
         lay.addLayout(body, 1)
         lay.addWidget(self._build_strip())
-
-        self._status_timer = QTimer(self)
-        self._status_timer.setSingleShot(True)
-        self._status_timer.setInterval(12000)
-        self._status_timer.timeout.connect(lambda: self.set_status("", ""))
         self.modes.mark("region")
-        self._center_on_screen()
 
-    # --- construcción ---------------------------------------------------------
+    def rebuild(self) -> None:
+        """Con el idioma nuevo, y se queda donde estaba: en los ajustes, que es donde se cambia."""
+        section = self.sections.current
+
+        def change() -> None:
+            self.setUpdatesEnabled(False)
+            self._build()
+            self.refresh(self.app.settings, self.app.hotkey_failures)
+            self.set_recent(config.load_history())
+            self.views.setCurrentIndex(1)
+            self.side_views.setCurrentIndex(1)
+            self.strip_views.setCurrentIndex(1)
+            self.settings_page.load()
+            self.show_section(section)
+            self.setUpdatesEnabled(True)
+
+        swap(self, change)
+
     def _center_on_screen(self) -> None:
         screen = QGuiApplication.primaryScreen()
         if screen is None:
@@ -196,17 +217,17 @@ class MainWindow(QMainWindow):
         caps = QHBoxLayout()
         caps.setContentsMargins(10, 0, 0, 0)
         self.combo_caps = KeyCaps()
-        self.combo_note = make_label("Atajos apagados", "group")
+        self.combo_note = make_label(tr("Atajos apagados"), "group")
         self.combo_note.setFixedHeight(26)
         caps.addWidget(self.combo_caps)
         caps.addWidget(self.combo_note)
         caps.addStretch(1)
         ml.addLayout(caps)
-        self.modes = NavList([NavRow(*mode) for mode in MODES], follow=True, gaps={"color": 8})
+        self.modes = NavList([NavRow(kind, tr(text), icon) for kind, text, icon in MODES], follow=True, gaps={"color": 8})
         self.cards = self.modes.rows
         for kind, row in self.cards.items():
             row.clicked.connect(self.app.toggle_recording if kind == "video" else lambda _=False, k=kind: self.app.request_capture(k))
-        self.btn_freeform = MiniKey("lasso", "Forma libre", self.cards["region"])
+        self.btn_freeform = MiniKey("lasso", tr("Forma libre"), self.cards["region"])
         self.btn_freeform.clicked.connect(lambda: self.app.request_capture("freeform"))
         self.btn_freeform.pointed.connect(lambda: (self.modes.mark("region"), self._show_scene("freeform")))
         self.btn_freeform.left.connect(lambda: self._show_scene("region"))
@@ -218,7 +239,7 @@ class MainWindow(QMainWindow):
         settings = QWidget()
         sl = QVBoxLayout(settings)
         sl.setContentsMargins(10, 0, 10, 0)
-        self.sections = NavList([NavRow(name, text, icon, 46) for name, text, icon, _scene in SECTIONS], follow=False)
+        self.sections = NavList([NavRow(name, tr(text), icon, 46) for name, text, icon, _scene in SECTIONS], follow=False)
         for name, row in self.sections.rows.items():
             row.clicked.connect(lambda _=False, n=name: self.show_section(n))
         sl.addWidget(self.sections)
@@ -228,7 +249,7 @@ class MainWindow(QMainWindow):
         guide = QWidget()
         gl = QVBoxLayout(guide)
         gl.setContentsMargins(10, 0, 10, 0)
-        self.topics = NavList([NavRow(t.key, t.name, t.icon, 33) for t in TOPICS], follow=False)
+        self.topics = NavList([NavRow(t.key, t.name, t.icon, 33) for t in topics()], follow=False)
         for name, row in self.topics.rows.items():
             row.clicked.connect(lambda _=False, n=name: self.show_topic(n))
         gl.addWidget(self.topics)
@@ -258,14 +279,14 @@ class MainWindow(QMainWindow):
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
         self.status_label = ElidedLabel("note", self.recent_view)
-        self.btn_folder = make_button("Abrir carpeta", "flat", "folder")
+        self.btn_folder = make_button(tr("Abrir carpeta"), "flat", "folder")
         self.btn_folder.clicked.connect(self.app.open_folder)
-        self.btn_image = make_button("Abrir imagen", "flat", "image",
-                                     tip="Editar cualquier imagen del equipo. También puedes arrastrarla a esta ventana.")
+        self.btn_image = make_button(tr("Abrir imagen"), "flat", "image",
+                                     tip=tr("Editar cualquier imagen del equipo. También puedes arrastrarla a esta ventana."))
         self.btn_image.clicked.connect(self.app.open_image)
-        self.btn_join = make_button("Unir capturas", "flat", "join", tip="Juntar varias capturas en una sola imagen")
+        self.btn_join = make_button(tr("Unir capturas"), "flat", "join", tip=tr("Juntar varias capturas en una sola imagen"))
         self.btn_join.clicked.connect(lambda: self.start_join())
-        title = make_label("Capturas recientes", "title")
+        title = make_label(tr("Capturas recientes"), "title")
         head = self._header(title, self.status_label, self.btn_folder, self.btn_image, self.btn_join)
         head.insertSpacing(1, 14)
         rl.addLayout(head)
@@ -311,7 +332,7 @@ class MainWindow(QMainWindow):
     def _page_header(self, lay: QVBoxLayout) -> tuple[QLabel, QWidget]:
         """Título de una sección y botón para volver a las capturas."""
         title = make_label("", "title")
-        back = make_button("Volver", "flat", "back", tip="Volver a las capturas", key="Esc")
+        back = make_button(tr("Volver"), "flat", "back", tip=tr("Volver a las capturas"), key="Esc")
         back.clicked.connect(self.go_home)
         head = self._header(title, back)
         head.insertStretch(1, 1)
@@ -330,27 +351,27 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout(options)
         row.setContentsMargins(20, 0, 12, 0)
         row.setSpacing(12)
-        row.addWidget(make_label("Retardo", None))
+        row.addWidget(make_label(tr("Retardo"), None))
         self.delay = DelayRuler()
         self.delay.changed.connect(self._on_option_changed)
         row.addWidget(self.delay)
-        self.delay_text = make_label(DELAYS[0], "strong")
+        self.delay_text = make_label(tr(DELAYS[0]), "strong")
         self.delay_text.setFixedWidth(84)
         row.addWidget(self.delay_text)
-        self.toggle_copy = ToggleSwitch("Copiar al portapapeles")
-        self.toggle_sound = ToggleSwitch("Sonido")
-        self.toggle_hide = ToggleSwitch("Ocultar datos", tooltip=(
-            "Tapa los datos personales de cada captura antes de guardarla y copiarla. Tarda unos segundos más "
-            "y la original no se conserva.<br>Qué se tapa se elige en Ajustes → Datos sensibles. No se aplica a los vídeos."))
+        self.toggle_copy = ToggleSwitch(tr("Copiar al portapapeles"))
+        self.toggle_sound = ToggleSwitch(tr("Sonido"))
+        self.toggle_hide = ToggleSwitch(tr("Ocultar datos"), tooltip=(
+            tr("Tapa los datos personales de cada captura antes de guardarla y copiarla. Tarda unos segundos más "
+            "y la original no se conserva.<br>Qué se tapa se elige en Ajustes → Datos sensibles. No se aplica a los vídeos.")))
         for toggle in (self.toggle_copy, self.toggle_sound, self.toggle_hide):
             toggle.toggled.connect(self._on_option_changed)
             row.addWidget(toggle)
         row.addStretch(1)
-        self.btn_theme = make_button("", "icon", "moon", tip="Tema oscuro")
+        self.btn_theme = make_button("", "icon", "moon", tip=tr("Tema oscuro"))
         self.btn_theme.clicked.connect(self._flip_theme)
-        self.btn_guide = make_button("Tutoriales", "flat", "book", tip="Aprende a usar Easy Capture paso a paso", key="F1")
+        self.btn_guide = make_button(tr("Tutoriales"), "flat", "book", tip=tr("Aprende a usar Easy Capture paso a paso"), key="F1")
         self.btn_guide.clicked.connect(lambda: self.show_guide())
-        self.btn_settings = make_button("Ajustes", "flat", "settings")
+        self.btn_settings = make_button(tr("Ajustes"), "flat", "settings")
         self.btn_settings.clicked.connect(self.app.open_settings)
         ends = QHBoxLayout()
         ends.setSpacing(2)
@@ -359,7 +380,7 @@ class MainWindow(QMainWindow):
         row.addLayout(ends)
         self.strip_views.addWidget(options)
 
-        saved = QLabel("Los cambios se guardan al momento.")
+        saved = QLabel(tr("Los cambios se guardan al momento."))
         saved.setObjectName("note")
         saved.setContentsMargins(20, 0, 0, 0)
         self.strip_views.addWidget(saved)
@@ -369,11 +390,11 @@ class MainWindow(QMainWindow):
     # --- escritorio en miniatura -------------------------------------------------
     def _show_scene(self, name: str, on: bool = True) -> None:
         self.preview.show_scene(name, on)
-        self.explain.setText(self._scroll_text if name == "scroll" else SCENES[name][1])
+        self.explain.setText(self._scroll_text if name == "scroll" else tr(SCENES[name][1]))
 
     # --- opciones ---------------------------------------------------------------
     def _on_option_changed(self, *_args) -> None:
-        self.delay_text.setText(DELAYS[self.delay.value()])
+        self.delay_text.setText(tr(DELAYS[self.delay.value()]))
         if self._loading:
             return
         s: config.Settings = self.app.settings
@@ -385,7 +406,8 @@ class MainWindow(QMainWindow):
         self.app.save_settings()
 
     def _update_scroll_delay(self, seconds: int) -> None:
-        self._scroll_text = f"Deja delante la web o el documento en {max(3, seconds)} s. Baja solo: no muevas el ratón."
+        self._scroll_text = tr("Deja delante la web o el documento en {seconds} s. Baja solo: no muevas el ratón.",
+                               seconds=max(3, seconds))
         if self.preview.scene == "scroll":
             self.explain.setText(self._scroll_text)
 
@@ -395,7 +417,7 @@ class MainWindow(QMainWindow):
     def sync_theme(self) -> None:
         dark = theme.is_dark()
         set_icon(self.btn_theme, "sun" if dark else "moon")
-        self.btn_theme.setToolTip("Tema claro" if dark else "Tema oscuro")
+        self.btn_theme.setToolTip(tr("Tema claro") if dark else tr("Tema oscuro"))
 
     # --- actualización de estado -------------------------------------------------
     def refresh(self, settings: config.Settings, hotkey_failures: dict[str, str] | None = None) -> None:
@@ -409,7 +431,7 @@ class MainWindow(QMainWindow):
             self._loading = False
         self._update_scroll_delay(settings.delay_seconds)
         self._sync_keys(settings, hotkey_failures or {})
-        self.btn_folder.setToolTip(f"Abrir {settings.output_dir}")
+        self.btn_folder.setToolTip(tr("Abrir {folder}", folder=settings.output_dir))
 
     def _sync_keys(self, settings: config.Settings, failures: dict[str, str]) -> None:
         """Arriba, las teclas comunes; en cada fila, la suya."""
@@ -426,13 +448,13 @@ class MainWindow(QMainWindow):
             works = settings.hotkeys_enabled and combo and action not in failures
             if kind == "freeform":
                 self.btn_freeform.key = key if works and mods == prefix else ""
-                self.btn_freeform.setToolTip(tip_html("Forma libre", combo_text(combo) if works else ""))
+                self.btn_freeform.setToolTip(tip_html(tr("Forma libre"), combo_text(combo) if works else ""))
                 self.btn_freeform.update()
                 continue
             if works:
                 self.cards[kind].set_key(key, "" if mods == prefix else combo_text(mods))
             else:
-                self.cards[kind].set_key("", "Atajo ocupado" if settings.hotkeys_enabled and action in failures else "")
+                self.cards[kind].set_key("", tr("Atajo ocupado") if settings.hotkeys_enabled and action in failures else "")
         self.guide.set_hotkeys(settings, failures)
         works = settings.hotkeys_enabled and "region" not in failures
         self.empty.set_combo(combos["region"] if works else "")
@@ -440,12 +462,12 @@ class MainWindow(QMainWindow):
     def set_capturing(self, busy: bool) -> None:
         self.modes.setEnabled(not busy)
         if busy:
-            self.set_status("Capturando…", "busy")
+            self.set_status(tr("Capturando…"), "busy")
         elif self.status_label.property("state") == "busy":
             self.set_status("", "")
 
     def set_recording(self, recording: bool) -> None:
-        self.cards["video"].setText("Detener grabación" if recording else "Grabar vídeo")
+        self.cards["video"].setText(tr("Detener grabación") if recording else tr("Grabar vídeo"))
 
     def set_status(self, text: str, state: str = "") -> None:
         self.status_label.setText(text)
@@ -532,7 +554,7 @@ class MainWindow(QMainWindow):
         self.sections.mark(name)
         if index != self.settings_page.currentIndex():
             swap(self.settings_page, lambda: self.settings_page.setCurrentIndex(index), 1)
-        self.settings_title.setText(SECTIONS[index][1])
+        self.settings_title.setText(tr(SECTIONS[index][1]))
         self._show_scene(SECTIONS[index][3])
 
     def go_home(self) -> None:

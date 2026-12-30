@@ -1,4 +1,4 @@
-"""Genera los recursos de Easy Capture: assets/icon.png, icon.ico, shutter.wav y practica.png.
+"""Genera los recursos de Easy Capture: assets/icon.png, icon.ico, shutter.wav, practica.png y practica_en.png.
 
 Uso:  python tools/make_assets.py
 """
@@ -33,7 +33,25 @@ def make_icon():
     print("iconos generados en", ASSETS)
 
 
-def make_practice():
+PRACTICE_ES = {
+    "title": "Taller de huerto en casa", "form": "Ficha de inscripción",
+    "fields": (("Nombre", "Lucía Ejemplo Prado"), ("Correo", "lucia@ejemplo.com"), ("Teléfono", "600 123 456"),
+               ("Dirección", "Calle Ejemplo, 12"), ("Tarjeta", "4000 0000 0000 0002"), ("Contraseña", "lechuga-2026")),
+    "note": ("Trae guantes y una maceta de al menos veinte centímetros.", "Empezamos el sábado a las diez, junto a la fuente."),
+    "button": "Confirmar plaza", "chart": "Plantas por semana", "week": "S",
+    "scan": ("Escanea el código", "para ver el programa."),
+}
+PRACTICE_EN = {
+    "title": "Home vegetable garden workshop", "form": "Sign-up form",
+    "fields": (("Name", "Lucy Example Reed"), ("Email", "lucy@example.com"), ("Phone", "(202) 555-0143"),
+               ("Address", "12 Example Street"), ("Card number", "4000 0000 0000 0002"), ("Password", "lettuce-2026")),
+    "note": ("Bring gloves and a pot at least eight inches wide.", "We start on Saturday at ten, next to the fountain."),
+    "button": "Confirm my spot", "chart": "Plants per week", "week": "W",
+    "scan": ("Scan the code", "to see the program."),
+}
+
+
+def make_practice(texts, name):
     """Imagen inventada para practicar con el editor desde los tutoriales: datos, un gráfico y un código QR."""
     import zxingcpp
     from PIL import Image, ImageDraw, ImageFont
@@ -45,34 +63,32 @@ def make_practice():
     im = Image.new("RGB", (1040, 680), "#FFFFFF")
     d = ImageDraw.Draw(im)
     d.rectangle((0, 0, 1040, 92), fill=green)
-    d.text((40, 24), "Taller de huerto en casa", font=font(32, True), fill="#FFFFFF")
-    d.text((1000, 34), "Ficha de inscripción", font=font(20), fill="#D5E6DB", anchor="ra")
-    fields = (("Nombre", "Lucía Ejemplo Prado"), ("Correo", "lucia@ejemplo.com"), ("Teléfono", "600 123 456"),
-              ("Dirección", "Calle Ejemplo, 12"), ("Tarjeta", "4000 0000 0000 0002"), ("Contraseña", "lechuga-2026"))
-    for i, (name, value) in enumerate(fields):
+    d.text((40, 24), texts["title"], font=font(32, True), fill="#FFFFFF")
+    d.text((1000, 34), texts["form"], font=font(20), fill="#D5E6DB", anchor="ra")
+    for i, (label, value) in enumerate(texts["fields"]):
         y = 128 + i * 50
-        d.text((40, y), f"{name}:", font=font(21), fill=soft)
+        d.text((40, y), f"{label}:", font=font(21), fill=soft)
         d.text((190, y), value, font=font(21, True), fill=ink)
         d.line((40, y + 40, 560, y + 40), fill="#E1E6E2")
-    d.text((40, 462), "Trae guantes y una maceta de al menos veinte centímetros.", font=font(20), fill=ink)
-    d.text((40, 496), "Empezamos el sábado a las diez, junto a la fuente.", font=font(20), fill=ink)
+    d.text((40, 462), texts["note"][0], font=font(20), fill=ink)
+    d.text((40, 496), texts["note"][1], font=font(20), fill=ink)
     d.rounded_rectangle((40, 560, 260, 616), 8, fill="#C8643B")
-    d.text((150, 588), "Confirmar plaza", font=font(20, True), fill="#FFFFFF", anchor="mm")
+    d.text((150, 588), texts["button"], font=font(20, True), fill="#FFFFFF", anchor="mm")
     d.rounded_rectangle((620, 124, 1000, 396), 10, fill="#EDF3E8")
-    d.text((644, 140), "Plantas por semana", font=font(20, True), fill=ink)
+    d.text((644, 140), texts["chart"], font=font(20, True), fill=ink)
     for i, n in enumerate((3, 5, 4, 8, 11)):
         x = 652 + i * 68
         d.rectangle((x, 356 - n * 14, x + 44, 356), fill="#C8643B" if n == 11 else "#3C8F6B")
         d.text((x + 22, 352 - n * 14), str(n), font=font(17, True), fill=ink, anchor="mb")
-        d.text((x + 22, 362), f"S{i + 1}", font=font(16), fill=soft, anchor="ma")
+        d.text((x + 22, 362), f"{texts['week']}{i + 1}", font=font(16), fill=soft, anchor="ma")
     code = zxingcpp.create_barcode("https://example.com/huerto", zxingcpp.BarcodeFormat.QRCode)
     qr = Image.fromarray(zxingcpp.write_barcode_to_image(code)).convert("L")
     k = 170 // qr.width
     im.paste(qr.resize((qr.width * k, qr.height * k), Image.Resampling.NEAREST), (620, 436))
-    d.text((830, 500), "Escanea el código", font=font(20, True), fill=ink)
-    d.text((830, 530), "para ver el programa.", font=font(18), fill=soft)
-    im.quantize(64, dither=Image.Dither.NONE).save(os.path.join(ASSETS, "practica.png"), optimize=True)
-    print("imagen de práctica generada en", ASSETS)
+    d.text((830, 500), texts["scan"][0], font=font(20, True), fill=ink)
+    d.text((830, 530), texts["scan"][1], font=font(18), fill=soft)
+    im.quantize(64, dither=Image.Dither.NONE).save(os.path.join(ASSETS, name), optimize=True)
+    print("imagen de práctica generada:", name)
 
 
 def make_shutter_wav():
@@ -119,5 +135,6 @@ def make_shutter_wav():
 
 if __name__ == "__main__":
     make_icon()
-    make_practice()
+    make_practice(PRACTICE_ES, "practica.png")
+    make_practice(PRACTICE_EN, "practica_en.png")
     make_shutter_wav()

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..i18n import language
+
 
 @dataclass(frozen=True)
 class Lesson:
@@ -28,6 +30,7 @@ class Topic:
 
 _PRACTICE = (("Practicar con una imagen de ejemplo", "practice"),)
 
+# La versión en inglés, con los mismos temas y pasos, está en guide_text_en.py
 TOPICS: tuple[Topic, ...] = (
     Topic("start", "Primeros pasos", "sparkle", (
         Lesson("Haz tu primera captura", (
@@ -249,3 +252,12 @@ TOPICS: tuple[Topic, ...] = (
             ("Voltear", "Ctrl+H"), ("Acercar o alejar", "Ctrl+Rueda"), ("Cancelar o cerrar", "Esc"))),
     )),
 )
+
+
+def topics() -> tuple[Topic, ...]:
+    """Los tutoriales en el idioma en uso."""
+    if language() == "en":
+        from .guide_text_en import TOPICS as english
+
+        return english
+    return TOPICS

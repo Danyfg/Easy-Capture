@@ -11,6 +11,8 @@ import ctypes.wintypes as wt
 import time
 from typing import Callable
 
+from .i18n import tr
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 ULONG_PTR = ctypes.c_size_t
 
@@ -95,7 +97,7 @@ def _vk_for(key: str) -> int:
         return VK[k]
     if len(key) == 1:
         return ord(key.upper())
-    raise ValueError(f"Tecla desconocida: {key!r}")
+    raise ValueError(tr("Tecla desconocida: {key}", key=key))
 
 
 def send_tap(key: str, guard: Guard = None, hold: float = 0.03) -> None:
@@ -115,7 +117,7 @@ def send_combo(*keys: str, guard: Guard = None, hold: float = 0.04) -> None:
     if guard is not None and not guard():
         raise InputAborted()
     if not _send(events):
-        raise OSError("SendInput no pudo enviar la combinación de teclas")
+        raise OSError(tr("SendInput no pudo enviar la combinación de teclas"))
     time.sleep(hold)
 
 
@@ -131,7 +133,7 @@ def type_text(text: str, guard: Guard = None, delay: float = 0.035) -> None:
             events.append(_key(0, code, KEYEVENTF_UNICODE))
             events.append(_key(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
         if not _send(events):
-            raise OSError("SendInput no pudo enviar el texto")
+            raise OSError(tr("SendInput no pudo enviar el texto"))
         time.sleep(delay)
 
 
@@ -158,7 +160,7 @@ def scroll_wheel(notches: int, guard: Guard = None, pause: float = 0.03) -> None
         if guard is not None and not guard():
             raise InputAborted()
         if not _send([inp]):
-            raise OSError("SendInput no pudo enviar la rueda del ratón")
+            raise OSError(tr("SendInput no pudo enviar la rueda del ratón"))
         time.sleep(pause)
 
 

@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QGuiApplication, QImag
 from PySide6.QtWidgets import QWidget
 
 from .. import screen_capture, winapi
+from ..i18n import tr
 from ..screen_capture import DesktopShot
 from . import icons
 from .tape import TAPE, paint_corners, paint_size, paint_tapes, size_text
@@ -70,7 +71,7 @@ class RegionOverlay(QWidget):
         super().__init__(parent, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
         self.shot = shot
         self.monitor = monitor
-        self.setWindowTitle("Easy Capture — seleccionar región")
+        self.setWindowTitle(tr("Easy Capture — seleccionar región"))
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -159,7 +160,7 @@ class RegionOverlay(QWidget):
             return []
         bar, metrics, x = self._bar(), QFontMetricsF(ui_font(14, 600)), 9.0
         out = []
-        for free, text in ((False, "Rectángulo"), (True, "Forma libre")):
+        for free, text in ((False, tr("Rectángulo")), (True, tr("Forma libre"))):
             width = metrics.horizontalAdvance(text) + 24
             out.append((QRectF(bar.left() + x, bar.top() + 9, width, 30), free, text))
             x += width
@@ -167,19 +168,19 @@ class RegionOverlay(QWidget):
 
     def _hint(self) -> str:
         if self._sel is not None:
-            size = "" if self._outline is not None else "Mayús: tamaño  ·  "
-            return f"Flechas: mover  ·  {size}Ctrl: de 10 en 10  ·  Intro: aceptar"
+            size = "" if self._outline is not None else tr("Mayús: tamaño  ·  ")
+            return tr("Flechas: mover  ·  {size}Ctrl: de 10 en 10  ·  Intro: aceptar", size=size)
         if self.freeform:
-            return "Dibuja el contorno y suelta  ·  Esc: cancelar"
-        last = "R: última zona  ·  " if self._last is not None else ""
-        return f"Clic: lo resaltado  ·  Rueda: ampliar o reducir  ·  {last}Esc: cancelar"
+            return tr("Dibuja el contorno y suelta  ·  Esc: cancelar")
+        last = tr("R: última zona  ·  ") if self._last is not None else ""
+        return tr("Clic: lo resaltado  ·  Rueda: ampliar o reducir  ·  {last}Esc: cancelar", last=last)
 
     def _bar(self) -> QRectF:
         """Barra de arriba: forma de la zona e instrucciones."""
         width = QFontMetricsF(ui_font(13)).horizontalAdvance(self._hint()) + 34
         if self._shapes and self._sel is None:
             metrics = QFontMetricsF(ui_font(14, 600))
-            width += metrics.horizontalAdvance("Rectángulo") + metrics.horizontalAdvance("Forma libre") + 48 + 9
+            width += metrics.horizontalAdvance(tr("Rectángulo")) + metrics.horizontalAdvance(tr("Forma libre")) + 48 + 9
         width = min(width, self._logical_w - 16)
         return QRectF((self._logical_w - width) / 2, 14, width, 48)
 
@@ -328,7 +329,8 @@ class RegionOverlay(QWidget):
         """Botones junto a la zona elegida: (sitio, acción, texto, icono)."""
         if self._sel is None or self._grip:
             return []
-        actions = (*(ACTIONS if self._shapes else VIDEO_ACTIONS), ("cancel", "Cancelar", "close"))
+        actions = [(action, tr(text), icon_name) for action, text, icon_name in
+                   (*(ACTIONS if self._shapes else VIDEO_ACTIONS), ("cancel", "Cancelar", "close"))]
         metrics = QFontMetricsF(ui_font(14, 600))
         widths = [metrics.horizontalAdvance(text) + 54 for _action, text, _icon in actions]
         total, height, gap = sum(widths), 34.0, 20.0

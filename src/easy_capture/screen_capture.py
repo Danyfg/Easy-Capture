@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from PIL import Image
 
 from . import hdr, winapi
+from .i18n import tr
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
@@ -125,7 +126,7 @@ def capture_region(l: int, t: int, r: int, b: int, *, cursor: bool = False,
     w, h = max(1, int(r - l)), max(1, int(b - t))
     hdc_screen = user32.GetDC(None)
     if not hdc_screen:
-        raise OSError("No se pudo obtener el contexto de pantalla")
+        raise OSError(tr("No se pudo obtener el contexto de pantalla"))
     hdc_mem = None
     hbmp = None
     old = None
@@ -141,7 +142,7 @@ def capture_region(l: int, t: int, r: int, b: int, *, cursor: bool = False,
         bits = ctypes.c_void_p()
         hbmp = gdi32.CreateDIBSection(hdc_mem, ctypes.byref(bmi), DIB_RGB_COLORS, ctypes.byref(bits), None, 0)
         if not hbmp or not bits.value:
-            raise OSError("No se pudo crear el mapa de bits de captura")
+            raise OSError(tr("No se pudo crear el mapa de bits de captura"))
         old = gdi32.SelectObject(hdc_mem, hbmp)
         ok = gdi32.BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, int(l), int(t), SRCCOPY | CAPTUREBLT)
         if not ok:
@@ -159,7 +160,7 @@ def capture_region(l: int, t: int, r: int, b: int, *, cursor: bool = False,
             draw_cursor(hdc_mem, int(l), int(t))
         gdi32.GdiFlush()
         if not ok:
-            raise OSError("BitBlt falló al capturar la pantalla")
+            raise OSError(tr("BitBlt falló al capturar la pantalla"))
         buf = (ctypes.c_ubyte * (w * h * 4)).from_address(bits.value)
         return Image.frombuffer("RGB", (w, h), bytes(buf), "raw", "BGRX", 0, 1).copy()
     finally:

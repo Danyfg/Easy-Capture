@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import joiner
+from ..i18n import tr
 from . import dialogs, icons, theme
 from .tape import paint_corners
 from .widgets import ComboBox, ToggleSwitch, make_button, make_label, set_prop
@@ -23,7 +24,7 @@ class JoinDialog(QDialog):
     def __init__(self, entries: list[dict], selected: str | list[str] = "", parent: QWidget | None = None,
                  options: dict | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Unir capturas — Easy Capture")
+        self.setWindowTitle(tr("Unir capturas — Easy Capture"))
         self.chosen: list[str] = []  # en el orden en que se unirán
         self._images: dict[str, QImage] = {}  # reducidas, para enseñarlas
         self._sizes: dict[str, tuple[int, int]] = {}
@@ -33,7 +34,7 @@ class JoinDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(12)
-        lay.addWidget(make_label("Haz clic en las capturas en el orden en que quieres unirlas.", "note", self))
+        lay.addWidget(make_label(tr("Haz clic en las capturas en el orden en que quieres unirlas."), "note", self))
         body = QHBoxLayout()
         body.setSpacing(14)
         self.list = QListWidget(self)
@@ -65,14 +66,14 @@ class JoinDialog(QDialog):
 
         choices = QHBoxLayout()
         choices.setSpacing(10)
-        self.combo_way = self._combo((("Una debajo de otra", True), ("Una al lado de otra", False)), 190)
-        self.combo_gap = self._combo(GAPS, 160)
-        self.combo_back = self._combo([(name, key) for key, (name, _c) in joiner.BACKGROUNDS.items()], 150)
-        for text, combo in (("Colocar", self.combo_way), ("Separación", self.combo_gap), ("Fondo", self.combo_back)):
+        self.combo_way = self._combo(((tr("Una debajo de otra"), True), (tr("Una al lado de otra"), False)), 190)
+        self.combo_gap = self._combo([(tr(name), gap) for name, gap in GAPS], 160)
+        self.combo_back = self._combo([(tr(name), key) for key, (name, _c) in joiner.BACKGROUNDS.items()], 150)
+        for text, combo in ((tr("Colocar"), self.combo_way), (tr("Separación"), self.combo_gap), (tr("Fondo"), self.combo_back)):
             choices.addWidget(make_label(text, None, self))
             choices.addWidget(combo)
             choices.addSpacing(6)
-        self.same = ToggleSwitch("Igualar tamaño", False, "Amplía las más estrechas (o bajas) hasta igualar a la mayor.")
+        self.same = ToggleSwitch(tr("Igualar tamaño"), False, tr("Amplía las más estrechas (o bajas) hasta igualar a la mayor."))
         self.same.toggled.connect(lambda _on: self._refresh())
         choices.addWidget(self.same)
         choices.addStretch(1)
@@ -80,16 +81,16 @@ class JoinDialog(QDialog):
 
         foot = QHBoxLayout()
         foot.setSpacing(8)
-        add = make_button("Añadir archivos…", "tinted", "folder", self)
+        add = make_button(tr("Añadir archivos…"), "tinted", "folder", self)
         add.setAutoDefault(False)
         add.clicked.connect(self._add_files)
         foot.addWidget(add)
         foot.addStretch(1)
-        cancel = make_button("Cancelar", "flat", parent=self)
+        cancel = make_button(tr("Cancelar"), "flat", parent=self)
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
         foot.addWidget(cancel)
-        self.btn_join = make_button("Unir", "primary", "join", self)
+        self.btn_join = make_button(tr("Unir"), "primary", "join", self)
         self.btn_join.setDefault(True)
         self.btn_join.clicked.connect(self.accept)
         foot.addWidget(self.btn_join)
@@ -186,7 +187,7 @@ class JoinDialog(QDialog):
 
     def _add_files(self) -> None:
         files, _filter = QFileDialog.getOpenFileNames(
-            self, "Añadir imágenes", "", "Imágenes (*.png *.jpg *.jpeg *.webp *.bmp)")
+            self, tr("Añadir imágenes"), "", tr("Imágenes (*.png *.jpg *.jpeg *.webp *.bmp)"))
         bad = []
         for path in map(os.path.normpath, files):
             if not self._add(path):
@@ -194,7 +195,7 @@ class JoinDialog(QDialog):
             elif path not in self.chosen:
                 self.toggle(path)
         if bad:
-            dialogs.show_warning(self, "No se pudo abrir", "No se han podido leer estas imágenes:\n\n" + "\n".join(bad))
+            dialogs.show_warning(self, tr("No se pudo abrir"), tr("No se han podido leer estas imágenes:\n\n") + "\n".join(bad))
 
     # --- elección y vista previa ---------------------------------------------------
     def toggle(self, path: str) -> None:
@@ -220,11 +221,11 @@ class JoinDialog(QDialog):
         self.btn_join.setEnabled(len(self.chosen) >= 2 and not problem)
         set_prop(self.info, "state", "error" if problem else "")
         if len(self.chosen) < 2:
-            self.info.setText("Elige al menos dos capturas.")
+            self.info.setText(tr("Elige al menos dos capturas."))
         else:
-            self.info.setText(problem or f"{len(self.chosen)} capturas · {size[0]} × {size[1]} px")
+            self.info.setText(problem or tr("{n} capturas · {width} × {height} px", n=len(self.chosen), width=size[0], height=size[1]))
         if not self.chosen:
-            self.preview.setText("Aquí verás el resultado")
+            self.preview.setText(tr("Aquí verás el resultado"))
             return
         fit = QSize(*size).scaled(PREVIEW - QSize(16, 16), Qt.AspectRatioMode.KeepAspectRatio).expandedTo(QSize(1, 1))
         pm = QPixmap(fit * 2)

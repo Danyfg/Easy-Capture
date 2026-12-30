@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageDraw
 
+from .i18n import tr
+
 SCALE = 2.0  # la letra normal de pantalla se lee mucho mejor ampliada
 _TILE = 2000  # alto de cada trozo (px de la captura); las páginas largas no caben enteras
 _OVERLAP = 160
@@ -50,10 +52,10 @@ def _engine():
             languages = list(OcrEngine.available_recognizer_languages)
             engine = OcrEngine.try_create_from_language(languages[0]) if languages else None
     except Exception as exc:
-        raise OcrError(f"El lector de texto de Windows no está disponible: {exc}") from exc
+        raise OcrError(tr("El lector de texto de Windows no está disponible: {error}", error=exc)) from exc
     if engine is None:
-        raise OcrError("Windows no tiene instalado el lector de texto. Añade tu idioma, con sus funciones "
-                       "opcionales, en Configuración → Hora e idioma → Idioma.")
+        raise OcrError(tr("Windows no tiene instalado el lector de texto. Añade tu idioma, con sus funciones "
+                       "opcionales, en Configuración → Hora e idioma → Idioma."))
     return engine
 
 
@@ -116,7 +118,7 @@ def _read_lines(image: Image.Image, scale: float) -> list[Line]:
                 return out
             top = bottom - _OVERLAP
     except Exception as exc:
-        raise OcrError(f"No se pudo leer el texto de la imagen: {exc}") from exc
+        raise OcrError(tr("No se pudo leer el texto de la imagen: {error}", error=exc)) from exc
 
 
 def read_missed(image: Image.Image, seen: list[Line], scale: float = 3.0) -> list[Line]:

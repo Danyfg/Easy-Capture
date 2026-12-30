@@ -22,6 +22,7 @@ from fractions import Fraction
 from typing import Callable
 
 from . import screen_capture, winapi
+from .i18n import tr
 
 FPS = 30
 RATE = 48000
@@ -174,7 +175,7 @@ class GdiSource:
         bits = ctypes.c_void_p()
         self._bitmap = g.CreateDIBSection(self._mem, ctypes.byref(info), 0, ctypes.byref(bits), None, 0)
         if not self._bitmap:
-            raise RecorderError("No se pudo preparar la captura de pantalla.")
+            raise RecorderError(tr("No se pudo preparar la captura de pantalla."))
         self._old = g.SelectObject(self._mem, self._bitmap)
         self._bits = memoryview((ctypes.c_ubyte * (self._w * self._h * 4)).from_address(bits.value)).cast("B")
 
@@ -316,7 +317,7 @@ class AudioInput:
             self._pa = pyaudio.PyAudio()
         except Exception as exc:
             log and log("audio no disponible", repr(exc))
-            self.warnings.append("El audio no está disponible en este equipo.")
+            self.warnings.append(tr("El audio no está disponible en este equipo."))
             return
         self._module = pyaudio
         if system:
@@ -325,14 +326,14 @@ class AudioInput:
                 self._keep_output_alive()
             except Exception as exc:
                 log and log("loopback", repr(exc))
-                self.warnings.append("No se pudo grabar el sonido del equipo.")
+                self.warnings.append(tr("No se pudo grabar el sonido del equipo."))
         if microphone:
             try:
                 api = self._pa.get_host_api_info_by_type(pyaudio.paWASAPI)
                 self._open("microphone", self._pa.get_device_info_by_index(api["defaultInputDevice"]))
             except Exception as exc:
                 log and log("micrófono", repr(exc))
-                self.warnings.append("No se encontró ningún micrófono.")
+                self.warnings.append(tr("No se encontró ningún micrófono."))
 
     def _open(self, name: str, device: dict) -> None:
         rate, channels = int(device["defaultSampleRate"]), max(1, int(device["maxInputChannels"]))
@@ -442,7 +443,7 @@ class Recorder:
         # H.264 (4:2:0) necesita dimensiones pares
         self.width, self.height = (right - left) // 2 * 2, (bottom - top) // 2 * 2
         if min(self.width, self.height) < MIN_SIZE:
-            raise RecorderError("La zona elegida es demasiado pequeña para grabarla.")
+            raise RecorderError(tr("La zona elegida es demasiado pequeña para grabarla."))
         self.rect: Rect = (left, top, left + self.width, top + self.height)
         self.path = path
         self.clock = Clock()
@@ -501,7 +502,7 @@ class Recorder:
                     if last < 0:
                         failing_since = failing_since or time.monotonic()
                         if time.monotonic() - failing_since > 3:
-                            raise RecorderError("No se pudo capturar la pantalla.") from exc
+                            raise RecorderError(tr("No se pudo capturar la pantalla.")) from exc
                     self._stop.wait(0.3)
                     continue
                 if last < 0:
@@ -530,7 +531,7 @@ class Recorder:
     def _fail(self, exc: Exception) -> None:
         self._log and self._log("error al grabar", repr(exc))
         if not self._error:
-            self._error = str(exc) if isinstance(exc, RecorderError) else f"La grabación se interrumpió: {exc}"
+            self._error = str(exc) if isinstance(exc, RecorderError) else tr("La grabación se interrumpió: {error}", error=exc)
         self.stop()
 
     # --- hilo de escritura
@@ -604,12 +605,12 @@ class Recorder:
         if last >= 0 and os.path.isfile(self.path) and os.path.getsize(self.path):
             result.path = self.path
             if self._error:
-                result.warnings.append(self._error + " Se ha guardado lo grabado hasta ese momento.")
+                result.warnings.append(self._error + tr(" Se ha guardado lo grabado hasta ese momento."))
             if any(t.name == "microphone" and not t.heard for t in (self._audio.tracks if self._audio else [])):
-                result.warnings.append("El micrófono no recogió ningún sonido. Revisa si está silenciado o si "
-                                       "Windows permite usarlo (Configuración → Privacidad → Micrófono).")
+                result.warnings.append(tr("El micrófono no recogió ningún sonido. Revisa si está silenciado o si "
+                                       "Windows permite usarlo (Configuración → Privacidad → Micrófono)."))
         else:
-            result.error = self._error or "No se grabó ninguna imagen."
+            result.error = self._error or tr("No se grabó ninguna imagen.")
             try:
                 os.remove(self.path)
             except OSError:

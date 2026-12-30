@@ -18,6 +18,8 @@ from urllib.parse import urlsplit
 
 from PIL import Image
 
+from .i18n import tr
+
 MAX_DIMENSION = 16000  # límite prudente para capturas «más allá del viewport»
 
 
@@ -64,7 +66,7 @@ def list_targets(port: int, timeout: float = 2.0) -> list[dict]:
         data = _http_json(port, "/json/list", timeout=timeout)
         return [t for t in data if isinstance(t, dict)]
     except Exception as exc:
-        raise CdpError(f"No se pudo consultar el navegador en el puerto {port}: {exc}", "no_connection")
+        raise CdpError(tr("No se pudo consultar el navegador en el puerto {port}: {error}", port=port, error=exc), "no_connection")
 
 
 def is_port_free(port: int) -> bool:
@@ -81,7 +83,7 @@ def find_free_port(start: int = 9222, tries: int = 30) -> int:
     for port in range(start, start + tries):
         if is_port_free(port):
             return port
-    raise CdpError("No hay ningún puerto libre para el modo captura")
+    raise CdpError(tr("No hay ningún puerto libre para el modo captura"))
 
 
 def debug_ports_from_processes(exe_names: tuple[str, ...] | list[str]) -> list[int]:
@@ -177,7 +179,7 @@ class _CdpSession:
                 enable_multithread=False,
             )
         except Exception as exc:
-            raise CdpError(f"No se pudo abrir la conexión con la pestaña: {exc}", "connect_failed")
+            raise CdpError(tr("No se pudo abrir la conexión con la pestaña: {error}", error=exc), "connect_failed")
         self._id = 0
 
     def call(self, method: str, params: dict | None = None):
@@ -186,13 +188,13 @@ class _CdpSession:
         try:
             self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
         except Exception as exc:
-            raise CdpError(f"Error enviando el comando {method}: {exc}", "send_failed")
+            raise CdpError(tr("Error enviando el comando {method}: {error}", method=method, error=exc), "send_failed")
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
             try:
                 raw = self.ws.recv()
             except Exception as exc:
-                raise CdpError(f"Tiempo agotado esperando respuesta de {method}: {exc}", "timeout")
+                raise CdpError(tr("Tiempo agotado esperando respuesta de {method}: {error}", method=method, error=exc), "timeout")
             if not raw:
                 continue
             try:
@@ -205,7 +207,7 @@ class _CdpSession:
                 err = msg["error"]
                 raise CdpError(f"{method}: {err.get('message', err)}", "protocol_error")
             return msg.get("result", {})
-        raise CdpError(f"Tiempo agotado esperando respuesta de {method}", "timeout")
+        raise CdpError(tr("Tiempo agotado esperando respuesta de {method}", method=method), "timeout")
 
     def close(self) -> None:
         try:
@@ -228,12 +230,12 @@ def capture_full_page(port: int, url: str = "", window_title: str = "", ws_timeo
     target = select_target(targets, url, window_title)
     if target is None:
         raise CdpError(
-            "No se encontró la pestaña activa en el navegador con depuración remota.", "no_target"
+            tr("No se encontró la pestaña activa en el navegador con depuración remota."), "no_target"
         )
     page_url = target.get("url", "")
     scheme = page_url.split(":", 1)[0].lower()
     if scheme in ("chrome", "edge", "brave", "devtools", "chrome-extension", "moz-extension"):
-        raise CdpError("Las páginas internas del navegador no se pueden capturar por completo.", "restricted_page")
+        raise CdpError(tr("Las páginas internas del navegador no se pueden capturar por completo."), "restricted_page")
 
     session = _CdpSession(target["webSocketDebuggerUrl"], timeout=ws_timeout)
     try:
@@ -258,7 +260,7 @@ def capture_full_page(port: int, url: str = "", window_title: str = "", ws_timeo
             cw = cw or float(iw or 0)
             ch = ch or float(ih or 0)
         if cw <= 0 or ch <= 0:
-            raise CdpError("La página no tiene contenido capturable.", "empty_page")
+            raise CdpError(tr("La página no tiene contenido capturable."), "empty_page")
 
         width = max(cw, vw) if vw else cw
         height = max(ch, vh) if vh else ch
@@ -290,7 +292,7 @@ def capture_full_page(port: int, url: str = "", window_title: str = "", ws_timeo
                 last_error = exc
                 continue
         if not data_b64:
-            raise CdpError(f"No se pudo capturar la página: {last_error}", "capture_failed")
+            raise CdpError(tr("No se pudo capturar la página: {error}", error=last_error), "capture_failed")
 
         raw = base64.b64decode(data_b64)
         image = Image.open(io.BytesIO(raw))

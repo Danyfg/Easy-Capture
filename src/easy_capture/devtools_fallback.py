@@ -31,6 +31,7 @@ from PIL import Image
 
 from . import input_sim, winapi
 from .cdp import CaptureResult, CdpError
+from .i18n import tr
 
 # Comandos de DevTools que capturan la página completa, por idioma.
 _QUERIES_BY_LANG: dict[str, list[str]] = {
@@ -177,10 +178,10 @@ class _Flow:
 
     def require_foreground(self) -> None:
         if not winapi.force_foreground(self.hwnd, timeout=1.0):
-            raise DevToolsError("No se pudo poner el navegador en primer plano.", "not_foreground")
+            raise DevToolsError(tr("No se pudo poner el navegador en primer plano."), "not_foreground")
         time.sleep(0.15)
         if not self.guard():
-            raise DevToolsError("El navegador perdió el foco antes de empezar.", "not_foreground")
+            raise DevToolsError(tr("El navegador perdió el foco antes de empezar."), "not_foreground")
 
     def wait(self, seconds: float, keep_guard: bool = True) -> None:
         """Espera comprobando el foco; si se pierde, aborta."""
@@ -297,8 +298,8 @@ def capture_full_page_devtools(
                 flow.log("devtools not detected yet; retrying Ctrl+Shift+C (attempt %d)" % (attempt + 1))
             if not opened:
                 raise DevToolsError(
-                    "No se pudieron abrir las DevTools del navegador. Espera a que la página termine de cargar "
-                    "e inténtalo de nuevo, o usa el modo captura.",
+                    tr("No se pudieron abrir las DevTools del navegador. Espera a que la página termine de cargar "
+                    "e inténtalo de nuevo, o usa el modo captura."),
                     "devtools_open_failed",
                 )
             flow.log("devtools opened (render widgets %d -> %d)" % (base_count, len(_render_widgets(hwnd))))
@@ -332,7 +333,7 @@ def capture_full_page_devtools(
             for d in unexpected:
                 flow.escape_dialog(d)
             raise DevToolsError(
-                "No se pudo abrir el menú de comandos de DevTools. Ciérralo e inténtalo de nuevo.",
+                tr("No se pudo abrir el menú de comandos de DevTools. Ciérralo e inténtalo de nuevo."),
                 "devtools_menu_failed",
             )
 
@@ -389,12 +390,12 @@ def capture_full_page_devtools(
                 if image is not None:
                     return CaptureResult(image=image, width=image.width, height=image.height, method="devtools")  # type: ignore[call-arg]
         raise DevToolsError(
-            "No se pudo completar la captura de la página. Prueba con el navegador en modo captura.",
+            tr("No se pudo completar la captura de la página. Prueba con el navegador en modo captura."),
             "devtools_command_failed",
         )
     except input_sim.InputAborted:
         raise DevToolsError(
-            "La ventana del navegador perdió el foco durante la captura. No se envió ninguna tecla a otra aplicación.",
+            tr("La ventana del navegador perdió el foco durante la captura. No se envió ninguna tecla a otra aplicación."),
             "focus_lost",
         )
     finally:

@@ -29,6 +29,7 @@ from PIL import Image, ImageChops
 
 from . import input_sim, screen_capture, winapi
 from .cdp import MAX_DIMENSION, CaptureResult
+from .i18n import tr
 
 SCROLLBAR_CSS = 17          # franja derecha que se descarta (barra de desplazamiento)
 MAX_STEPS = 90              # como máximo ~90 pantallas
@@ -335,14 +336,14 @@ def capture_full_page_scroll(
     window_rect = winapi.get_window_rect(hwnd)
     if any_app:
         viewport = _on_screen(window_rect)
-        name, where = "la ventana", "la ventana maximizada"
+        name, where = tr("la ventana"), tr("la ventana maximizada")
     else:
         viewport = _find_viewport(hwnd)
-        name, where = "el navegador", "el navegador maximizado"
+        name, where = tr("el navegador"), tr("el navegador maximizado")
     if not viewport and any_app:
-        raise ScrollStitchError("La ventana tiene que verse en la pantalla.", "no_viewport")
+        raise ScrollStitchError(tr("La ventana tiene que verse en la pantalla."), "no_viewport")
     if not viewport:
-        raise ScrollStitchError("No se detectó el área de la web. Maximiza el navegador y deja la pestaña delante.", "no_viewport")
+        raise ScrollStitchError(tr("No se detectó el área de la web. Maximiza el navegador y deja la pestaña delante."), "no_viewport")
     l, t, r, b = viewport
     scale = _window_scale(hwnd)
     center = ((l + r) // 2, (t + b) // 2)
@@ -452,14 +453,14 @@ def capture_full_page_scroll(
                     l, t, r, b = l + area.left, t + area.top, l + area.right, t + area.limit
                     log(f"scroll: zona {(l, t, r, b)}, avance {area.distance}")
                     return -direction * area.distance - round(climbed * pixels_per_tick)
-        raise ScrollStitchError("No se ha encontrado nada que desplazar en la ventana.", "no_scroll")
+        raise ScrollStitchError(tr("No se ha encontrado nada que desplazar en la ventana."), "no_scroll")
 
     # Esperar a que se suelte Ctrl+Alt+F para no modificar el zoom.
     deadline = time.monotonic() + 2
     while modifiers() and time.monotonic() < deadline and focused():
         time.sleep(0.04)
     if not focused() or modifiers():
-        raise ScrollStitchError(f"Suelta el atajo y deja {name} en primer plano.", "not_foreground")
+        raise ScrollStitchError(tr("Suelta el atajo y deja {name} en primer plano.", name=name), "not_foreground")
 
     pixels_per_tick = DEFAULT_NOTCH_PX * scale
     initial_step = max(1, min(FIRST_NOTCHES, int((b - t) * 0.5 / pixels_per_tick)))
@@ -502,14 +503,14 @@ def capture_full_page_scroll(
             distance = _measure_shift(body(above), body(view), bottom, expected) if any_app else _estimate_shift(above, view, 0, 0)
             if distance is None:
                 if step == 0 and not any_app:
-                    raise ScrollStitchError(f"No se pudo identificar el inicio. Inténtalo con la página quieta y {where}.")
+                    raise ScrollStitchError(tr("No se pudo identificar el inicio. Inténtalo con la página quieta y {where}.", where=where))
                 distance = round(initial_step * pixels_per_tick)
             elif step == 0 and not any_app and distance >= initial_step * pixels_per_tick * 0.5:
                 pixels_per_tick = distance / initial_step
             offset -= distance
             view = above
         else:
-            raise ScrollStitchError(f"No se encontró el inicio. Acércate al principio e inténtalo con la página quieta y {where}.")
+            raise ScrollStitchError(tr("No se encontró el inicio. Acércate al principio e inténtalo con la página quieta y {where}.", where=where))
 
         total = height - bottom
         estimated_last = False
@@ -560,13 +561,13 @@ def capture_full_page_scroll(
                     offset -= excess
                     view, count = back, max(1, count // 3)
                     continue
-                raise ScrollStitchError(f"No se pudieron alinear las imágenes. Inténtalo con la página quieta y {where}.")
+                raise ScrollStitchError(tr("No se pudieron alinear las imágenes. Inténtalo con la página quieta y {where}.", where=where))
             if distance is None:
                 if not calibrated:
-                    raise ScrollStitchError(f"No se pudieron alinear las imágenes. Inténtalo con la página quieta y {where}.")
+                    raise ScrollStitchError(tr("No se pudieron alinear las imágenes. Inténtalo con la página quieta y {where}.", where=where))
                 distance = round(count * pixels_per_tick)
                 if step >= 2 and estimated_last:
-                    raise ScrollStitchError(f"No se pudieron alinear las imágenes. Inténtalo con la página quieta y {where}.")
+                    raise ScrollStitchError(tr("No se pudieron alinear las imágenes. Inténtalo con la página quieta y {where}.", where=where))
                 log(f"scroll: desplazamiento estimado de {distance} px")
             elif not calibrated:
                 top, bottom = _detect_fixed_bands(view, below, distance)
@@ -577,7 +578,7 @@ def capture_full_page_scroll(
             offset += distance
             usable = height - top - bottom
             if distance >= usable:
-                raise ScrollStitchError(f"El desplazamiento es demasiado grande. Inténtalo con la página quieta y {where}.")
+                raise ScrollStitchError(tr("El desplazamiento es demasiado grande. Inténtalo con la página quieta y {where}.", where=where))
             if not parts:
                 parts.append(view.crop((0, 0, width, height - bottom)))
             end = height - bottom
@@ -605,7 +606,7 @@ def capture_full_page_scroll(
                 parts.append(tail.crop((0, 0, width, written[3])))
                 total += written[3]
     except input_sim.InputAborted as exc:
-        raise ScrollStitchError("Captura cancelada al cambiar de ventana, pestaña o posición del ratón.",
+        raise ScrollStitchError(tr("Captura cancelada al cambiar de ventana, pestaña o posición del ratón."),
                                 "focus_lost") from exc
     finally:
         try:

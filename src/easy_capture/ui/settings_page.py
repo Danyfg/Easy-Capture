@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from .. import config, paths, sensitive, winapi
 from ..hotkeys import parse_hotkey
+from ..i18n import LANGUAGES, key_names, language, tr
 from . import dialogs, theme
 from .theme import head_font, qcolor
 from .widgets import Segmented, ToggleRow, combo_text, make_button, make_label, repolish, set_prop
@@ -54,7 +55,7 @@ class HotkeyEdit(QLabel):
         set_prop(self, "invalid", "true" if invalid else "false")
 
     def _end(self) -> None:
-        self.setText(combo_text(self._combo) if self._combo else "Sin atajo")
+        self.setText(combo_text(self._combo) if self._combo else tr("Sin atajo"))
         set_prop(self, "capturing", "false")
         if self._capturing:
             self._capturing = False
@@ -66,7 +67,7 @@ class HotkeyEdit(QLabel):
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         self._capturing = True
         self.set_invalid(False)
-        self.setText("Pulsa las teclas")
+        self.setText(tr("Pulsa las teclas"))
         set_prop(self, "capturing", "true")
         self.capturing_changed.emit(True)
 
@@ -101,7 +102,7 @@ class HotkeyEdit(QLabel):
             return
         candidate = "+".join(parts + [name])
         if parse_hotkey(candidate) is None:
-            self.message.emit("Falta Ctrl, Alt o Win. Prueba otra vez.")
+            self.message.emit(tr("Falta Ctrl, Alt o Win. Prueba otra vez."))
             return
         self.changed.emit(candidate)  # quien escucha decide si vale y llama a set_combo
         self._end()
@@ -117,11 +118,11 @@ class _HotkeyRow(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 1, 0, 0)
         lay.setSpacing(10)
-        lay.addWidget(make_label(config.HOTKEY_LABELS.get(action, action), None, self), 1)
+        lay.addWidget(make_label(tr(config.HOTKEY_LABELS.get(action, action)), None, self), 1)
         lay.addWidget(self.edit)
         self.setFixedHeight(42)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.edit.setAccessibleName(config.HOTKEY_LABELS.get(action, action))
+        self.edit.setAccessibleName(tr(config.HOTKEY_LABELS.get(action, action)))
 
     def enterEvent(self, _event) -> None:  # noqa: N802
         self.pointed.emit(self.action)
@@ -161,11 +162,11 @@ class Keyboard(QWidget):
         keys = [(QRectF(pad + i * 32, row * 34, 28, 30), ch) for row, (text, pad) in enumerate(self._ROWS)
                 for i, ch in enumerate(text)]
         x = 0
-        for w, name in ((52, "Ctrl"), (44, "Win"), (44, "Alt"), (106, ""), (62, "Mayús")):
+        for w, name in ((52, "Ctrl"), (44, "Win"), (44, "Alt"), (106, ""), (62, "Shift")):
             keys.append((QRectF(x, 136, w, 30), name))
             x += w + 4
         for r, name in keys:
-            code = {"MAYÚS": "SHIFT"}.get(name.upper(), name.upper())
+            code = name.upper()
             lit, used = code in self._lit, code in self._used
             p.setPen(Qt.PenStyle.NoPen)
             if used and not lit:
@@ -178,7 +179,7 @@ class Keyboard(QWidget):
                 p.drawRoundedRect(r, 4, 4)
             p.setFont(head_font(13, 500))
             p.setPen(qcolor("on_accent" if lit else "text" if used else "text2"))
-            p.drawText(r, Qt.AlignmentFlag.AlignCenter, name)
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, key_names(name))
         p.end()
 
 
@@ -190,7 +191,7 @@ class SettingsPage(QStackedWidget):
     def __init__(self, app, parent: QWidget | None = None):
         super().__init__(parent)
         self.app = app
-        self._loading = False
+        self._loading = self._passing = False
         self._build_capture()
         self._build_sensitive()
         self._build_keys()
@@ -234,56 +235,56 @@ class SettingsPage(QStackedWidget):
 
     def _build_capture(self) -> None:
         lay = self._section()
-        self._inset(lay, make_label("Carpeta de destino", "strong"))
+        self._inset(lay, make_label(tr("Carpeta de destino"), "strong"))
         self.folder_edit = QLineEdit()
         self.folder_edit.setPlaceholderText(str(paths.default_output_dir()))
         self.folder_edit.editingFinished.connect(self._folder_edited)
-        browse = make_button("Examinar…", "tinted", "folder")
+        browse = make_button(tr("Examinar…"), "tinted", "folder")
         browse.clicked.connect(self._choose_folder)
         self._inset(lay, self.folder_edit, browse, top=6, bottom=4)
         self.folder_note = make_label("", "note", wrap=True)
         self.folder_note.hide()
         self._inset(lay, self.folder_note, bottom=6)
-        self.sw_copy = self._row(lay, "Copiar al portapapeles", "copy", "copy_to_clipboard")
-        self.sw_sound = self._row(lay, "Reproducir sonido", "sound", "play_sound")
-        self.sw_toast = self._row(lay, "Mostrar notificación", "toast", "show_toast")
-        self.sw_allmon = self._row(lay, "Capturar todos los monitores", "monitors", "all_monitors")
-        self.sw_cursor = self._row(lay, "Incluir el puntero del ratón", "cursor", "include_cursor")
-        self.sw_adjust = self._row(lay, "Ajustar la región antes de guardar", "adjust", "region_adjust")
-        self.sw_loupe = self._row(lay, "Lupa al elegir la región", "loupe", "region_loupe")
+        self.sw_copy = self._row(lay, tr("Copiar al portapapeles"), "copy", "copy_to_clipboard")
+        self.sw_sound = self._row(lay, tr("Reproducir sonido"), "sound", "play_sound")
+        self.sw_toast = self._row(lay, tr("Mostrar notificación"), "toast", "show_toast")
+        self.sw_allmon = self._row(lay, tr("Capturar todos los monitores"), "monitors", "all_monitors")
+        self.sw_cursor = self._row(lay, tr("Incluir el puntero del ratón"), "cursor", "include_cursor")
+        self.sw_adjust = self._row(lay, tr("Ajustar la región antes de guardar"), "adjust", "region_adjust")
+        self.sw_loupe = self._row(lay, tr("Lupa al elegir la región"), "loupe", "region_loupe")
         lay.addStretch(1)
 
     def _build_sensitive(self) -> None:
         lay = self._section()
-        note = make_label("Lo que se tapa con «Ocultar datos» del editor.", "note")
+        note = make_label(tr("Lo que se tapa con «Ocultar datos» del editor."), "note")
         note.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.hide_style = Segmented([("Tapar con color", "redact"), ("Pixelar", "pixelate")],
-                                    tip="Tapar con color es lo más seguro")
+        self.hide_style = Segmented([(tr("Tapar con color"), "redact"), (tr("Pixelar"), "pixelate")],
+                                    tip=tr("Tapar con color es lo más seguro"))
         self.hide_style.currentIndexChanged.connect(self._style_changed)
-        line = self._inset(lay, note, make_label("Cómo ocultarlos"), self.hide_style, spacing=12, bottom=8)
+        line = self._inset(lay, note, make_label(tr("Cómo ocultarlos")), self.hide_style, spacing=12, bottom=8)
         line.setStretch(0, 1)
         self.hide_switches: dict[str, ToggleRow] = {}
-        tips = dict.fromkeys(("name", "address", "birth"), "Se reconocen por su etiqueta: «Nombre», «Dirección», «Fecha de nacimiento»…")
-        tips["secret"] = "Lo que va detrás de «Contraseña:», «Clave:», «Token:»… y claves de API."
+        tips = dict.fromkeys(("name", "address", "birth"), tr("Se reconocen por su etiqueta: «Nombre», «Dirección», «Fecha de nacimiento»…"))
+        tips["secret"] = tr("Lo que va detrás de «Contraseña:», «Clave:», «Token:»… y claves de API.")
         for kind, names in sensitive.TYPES.items():
-            row = self._row(lay, names[0], "sensitive", tooltip=tips.get(kind, ""), example=_EXAMPLES.get(kind, ""), height=36)
+            row = self._row(lay, tr(names[0]), "sensitive", tooltip=tips.get(kind, ""), example=tr(_EXAMPLES.get(kind, "")), height=36)
             row.toggled.connect(lambda _on: self._change(
                 hide_skip=[k for k, sw in self.hide_switches.items() if not sw.isChecked()]))
             self.hide_switches[kind] = row
-        label = make_label("Ocultar siempre estas palabras")
+        label = make_label(tr("Ocultar siempre estas palabras"))
         label.setFixedWidth(256)
         self.hide_words_edit = QLineEdit()
-        self.hide_words_edit.setPlaceholderText("Separadas por comas: tu nombre, tu calle, tu empresa…")
+        self.hide_words_edit.setPlaceholderText(tr("Separadas por comas: tu nombre, tu calle, tu empresa…"))
         self.hide_words_edit.editingFinished.connect(self._words_edited)
         self._inset(lay, label, self.hide_words_edit, spacing=12, top=4, bottom=8)
-        self.sw_hide_auto = self._row(lay, "Ocultarlos también al capturar", "sensitive", "hide_auto",
-                                      note="(tarda unos segundos más y la original no se conserva)")
-        self.sw_hide_auto.setToolTip("Se tapan antes de guardar y de copiar al portapapeles. No se aplica a los vídeos.")
+        self.sw_hide_auto = self._row(lay, tr("Ocultarlos también al capturar"), "sensitive", "hide_auto",
+                                      note=tr("(tarda unos segundos más y la original no se conserva)"))
+        self.sw_hide_auto.setToolTip(tr("Se tapan antes de guardar y de copiar al portapapeles. No se aplica a los vídeos."))
         lay.addStretch(1)
 
     def _build_keys(self) -> None:
         lay = self._section()
-        self.sw_hotkeys = self._row(lay, "Activar atajos globales", "keys", "hotkeys_enabled")
+        self.sw_hotkeys = self._row(lay, tr("Activar atajos globales"), "keys", "hotkeys_enabled")
         body = QHBoxLayout()
         body.setContentsMargins(INSET, 0, INSET, 0)
         body.setSpacing(28)
@@ -295,14 +296,14 @@ class SettingsPage(QStackedWidget):
             row = _HotkeyRow(action)
             row.pointed.connect(self._light)
             row.edit.changed.connect(lambda combo, a=action: self._hotkey_picked(a, combo))
-            row.edit.message.connect(self._say)
+            row.edit.message.connect(lambda text: self._say(text, passing=True))
             row.edit.capturing_changed.connect(lambda on, a=action: self._capturing(a, on))
             left.addWidget(row)
             self.hotkey_edits[action] = row.edit
             self._hotkey_rows.append(row)
         left.addStretch(1)
         self.keyboard = Keyboard()
-        self.hotkey_note = make_label(_KEYS_HELP, "note", wrap=True)
+        self.hotkey_note = make_label(tr(_KEYS_HELP), "note", wrap=True)
         self.hotkey_note.setMinimumHeight(60)
         self.hotkey_note.setAlignment(Qt.AlignmentFlag.AlignTop)
         right.setContentsMargins(0, 10, 0, 0)
@@ -317,16 +318,21 @@ class SettingsPage(QStackedWidget):
 
     def _build_start(self) -> None:
         lay = self._section()
-        self.sw_startup = self._row(lay, "Iniciar Easy Capture con Windows", "tray")
+        self.sw_startup = self._row(lay, tr("Iniciar Easy Capture con Windows"), "tray")
         self.sw_startup.toggled.connect(self._startup_changed)
         row = QFrame()
         line = QHBoxLayout(row)
         line.setContentsMargins(INSET, 8, INSET, 8)
-        line.addWidget(make_label("Tema"), 1)
-        self.theme_choice = Segmented([(name, key) for key, name in theme.THEMES.items()], tip="Tema de la aplicación")
+        line.addWidget(make_label(tr("Tema")), 1)
+        self.theme_choice = Segmented([(tr(name), key) for key, name in theme.THEMES.items()], tip=tr("Tema de la aplicación"))
         self.theme_choice.currentIndexChanged.connect(self._theme_changed)
         line.addWidget(self.theme_choice)
         lay.addWidget(row)
+        line = self._inset(lay, make_label(tr("Idioma")), top=8, bottom=8)
+        line.addStretch(1)
+        self.language_choice = Segmented([(name, code) for code, name in LANGUAGES.items()], tip=tr("Idioma de la aplicación"))
+        self.language_choice.currentIndexChanged.connect(self._language_changed)
+        line.addWidget(self.language_choice)
         lay.addStretch(1)
 
     # --- carga y guardado ---------------------------------------------------------------
@@ -347,6 +353,7 @@ class SettingsPage(QStackedWidget):
             self.hide_words_edit.setText(", ".join(s.hide_words))
             self.hide_style.setCurrentIndex(max(0, self.hide_style.findData(s.hide_style)))
             self.theme_choice.setCurrentIndex(max(0, self.theme_choice.findData(s.theme)))
+            self.language_choice.setCurrentIndex(max(0, self.language_choice.findData(language())))
             for action, edit in self.hotkey_edits.items():
                 edit.set_combo(s.hotkeys.get(action, ""))
             self._style_changed()
@@ -370,7 +377,7 @@ class SettingsPage(QStackedWidget):
     # --- carpeta y palabras ----------------------------------------------------------------
     def _choose_folder(self) -> None:
         start = self.folder_edit.text().strip() or str(paths.default_output_dir())
-        chosen = QFileDialog.getExistingDirectory(self, "Elegir carpeta de destino", start)
+        chosen = QFileDialog.getExistingDirectory(self, tr("Elegir carpeta de destino"), start)
         if chosen:
             self.folder_edit.setText(os.path.normpath(chosen))
             self._folder_edited()
@@ -380,12 +387,12 @@ class SettingsPage(QStackedWidget):
         self.folder_edit.setModified(False)
         note = ""
         if not os.path.isabs(folder):
-            note = "Escribe la ruta completa, por ejemplo C:\\Capturas. De momento se sigue usando la carpeta anterior."
+            note = tr("Escribe la ruta completa, por ejemplo C:\\Capturas. De momento se sigue usando la carpeta anterior.")
         elif not os.path.isdir(folder):
             try:
                 os.makedirs(folder, exist_ok=True)
             except OSError:
-                note = "No se puede crear esa carpeta. De momento se sigue usando la anterior."
+                note = tr("No se puede crear esa carpeta. De momento se sigue usando la anterior.")
         set_prop(self.folder_edit, "invalid", "true" if note else "false")
         self.folder_note.setText(note)
         self.folder_note.setProperty("state", "error")
@@ -411,7 +418,9 @@ class SettingsPage(QStackedWidget):
         self._change(hide_style=style)
 
     # --- atajos ---------------------------------------------------------------------------------
-    def _say(self, text: str, error: bool = True) -> None:
+    def _say(self, text: str, error: bool = True, passing: bool = False) -> None:
+        """`passing`: solo vale mientras se elige un atajo."""
+        self._passing = passing
         self.hotkey_note.setText(text)
         set_prop(self.hotkey_note, "state", "error" if error else "")
 
@@ -427,40 +436,40 @@ class SettingsPage(QStackedWidget):
             row.edit.set_invalid(on and row.action in (getattr(self.app, "hotkey_failures", None) or {}))
         taken = [a for a in (getattr(self.app, "hotkey_failures", None) or {}) if a in self.hotkey_edits] if on else []
         if not on:
-            self._say("Los atajos están apagados. Puedes capturar desde esta ventana o desde el icono de la bandeja.", False)
+            self._say(tr("Los atajos están apagados. Puedes capturar desde esta ventana o desde el icono de la bandeja."), False)
         elif taken:
-            self._say("Otro programa ya usa los atajos en rojo. Elige otra combinación para poder usarlos.")
+            self._say(tr("Otro programa ya usa los atajos en rojo. Elige otra combinación para poder usarlos."))
         else:
-            self._say(_KEYS_HELP, False)
+            self._say(tr(_KEYS_HELP), False)
         self._light("")
 
     def _capturing(self, action: str, on: bool) -> None:
         """Mientras se elige un atajo, los demás no deben lanzar capturas."""
         self.app.pause_hotkeys(on)
         if on:
-            self._say("Escuchando… Esc para dejarlo como estaba.", False)
+            self._say(tr("Escuchando… Esc para dejarlo como estaba."), False, passing=True)
             self.keyboard.show_keys([e.combo() for e in self.hotkey_edits.values()], self.hotkey_edits[action].combo())
         else:
-            if self.hotkey_note.text().startswith(("Escuchando", "Falta")):
-                self._say(_KEYS_HELP, False)
+            if self._passing:
+                self._say(tr(_KEYS_HELP), False)
             self._light("")
 
     def _hotkey_picked(self, action: str, combo: str) -> None:
         hotkeys = {a: e.combo() for a, e in self.hotkey_edits.items()}
         other = next((a for a, c in hotkeys.items() if a != action and c == combo), None)
         if other:
-            self._say(f"Ya lo usa «{config.HOTKEY_LABELS.get(other, other)}». Prueba otra combinación.")
+            self._say(tr("Ya lo usa «{action}». Prueba otra combinación.", action=tr(config.HOTKEY_LABELS.get(other, other))))
             return
         if combo == hotkeys[action]:
             return
         hotkeys[action] = combo
         if action in self.app.try_hotkeys(hotkeys):
-            self._say(f"{combo_text(combo)} ya lo usa otro programa. Prueba otra combinación.")
+            self._say(tr("{combo} ya lo usa otro programa. Prueba otra combinación.", combo=combo_text(combo)))
             return
         self.hotkey_edits[action]._combo = combo
         self.hotkey_edits[action].set_invalid(False)
         self._change(hotkeys=hotkeys)
-        self._say("Atajo cambiado.", False)
+        self._say(tr("Atajo cambiado."), False)
 
     # --- inicio y aspecto ----------------------------------------------------------------------------
     def _startup_changed(self, on: bool) -> None:
@@ -470,8 +479,11 @@ class SettingsPage(QStackedWidget):
             self._loading = True
             self.sw_startup.setChecked(not on)
             self._loading = False
-            dialogs.show_warning(self.window(), "Inicio con Windows", "No se pudo cambiar el inicio automático con Windows.")
+            dialogs.show_warning(self.window(), tr("Inicio con Windows"), tr("No se pudo cambiar el inicio automático con Windows."))
 
     def _theme_changed(self, *_args) -> None:
         self.explained.emit("theme", True)
         self._change(theme=self.theme_choice.currentData())
+
+    def _language_changed(self, *_args) -> None:
+        self._change(language=self.language_choice.currentData())

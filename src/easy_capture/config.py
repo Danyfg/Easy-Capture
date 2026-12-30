@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
+from .i18n import LANGUAGES, tr
 
 CONFIG_FILE = "config.json"
 HISTORY_FILE = "history.json"
@@ -51,6 +52,7 @@ class Settings:
     debug_port: int = 9222
     confirm_delete: bool = True
     theme: str = "system"  # system (como Windows) | light | dark
+    language: str = ""  # es | en; vacío: el de Windows
     show_toast: bool = True
     include_cursor: bool = False  # que salga el puntero del ratón
     region_adjust: bool = True  # retocar la zona antes de guardar; si no, se captura al soltar
@@ -72,6 +74,8 @@ class Settings:
             self.last_region = None
         if self.theme not in ("system", "light", "dark"):
             self.theme = "system"
+        if self.language not in LANGUAGES:
+            self.language = ""
         if not self.output_dir:
             self.output_dir = str(paths.default_output_dir())
         merged = dict(DEFAULT_HOTKEYS)
@@ -188,6 +192,11 @@ KIND_LABELS = {
     "video": "Vídeo",
 }
 
+
+def kind_label(kind: str) -> str:
+    return tr(KIND_LABELS.get(kind, "Captura"))
+
+
 _KIND_PREFIX = {
     "fullscreen": "Captura_pantalla",
     "region": "Captura_region",
@@ -206,7 +215,7 @@ def build_capture_path(output_dir: Path, kind: str, when: float | None = None) -
     ext = ".mp4" if kind == "video" else ".png"
     output_dir.mkdir(parents=True, exist_ok=True)
     ts = time.localtime(when if when is not None else time.time())
-    prefix = _KIND_PREFIX.get(kind, "Captura")
+    prefix = tr(_KIND_PREFIX.get(kind, "Captura"))
     base = f"{prefix}_{time.strftime('%Y%m%d_%H%M%S', ts)}"
     candidate = output_dir / f"{base}{ext}"
     counter = 2

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QComboBox, QLabel, QListView, QMenu, QPushButton, QSizePolicy, QWidget,
 )
 
+from ..i18n import key_names, language, tr
 from . import icons, theme
 from .motion import FAST, Glide, Tween
 from .theme import head_font, qcolor, ui_font
@@ -35,7 +36,7 @@ _ICON_COLORS = {"primary": "on_accent", "danger": "danger"}
 
 def tip_html(text: str, key: str = "") -> str:
     """Etiqueta emergente con el atajo en amarillo."""
-    return f"{text}&nbsp;&nbsp;<span style='color:{theme.color('accent')}'>{key}</span>" if key else text
+    return f"{text}&nbsp;&nbsp;<span style='color:{theme.color('accent')}'>{key_names(key)}</span>" if key else text
 
 
 def set_icon(btn: QPushButton, name: str, size: int = 18, color: str = "", checked: str = "") -> None:
@@ -131,22 +132,28 @@ class ElidedLabel(QLabel):
         self._fit()
 
 
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
 def format_when(ts: float | None) -> str:
-    """Fecha legible y relativa en español."""
+    """Fecha legible y relativa."""
     if not ts:
         return ""
     now = time.time()
     diff = now - ts
     if diff < 60:
-        return "hace un momento"
+        return tr("hace un momento")
     if diff < 3600:
         mins = int(diff // 60)
-        return f"hace {mins} min"
+        return tr("hace {mins} min", mins=mins)
     lt = time.localtime(ts)
     today = time.localtime(now)
     hm = time.strftime("%H:%M", lt)
     if (lt.tm_year, lt.tm_yday) == (today.tm_year, today.tm_yday):
-        return f"hoy {hm}"
+        return tr("hoy {time}", time=hm)
+    if language() == "en":  # el día y el mes en cifras se leen al revés según el país
+        day = f"{_MONTHS[lt.tm_mon - 1]} {lt.tm_mday}"
+        return f"{day}, {hm}" if lt.tm_year == today.tm_year else f"{day}, {lt.tm_year}"
     if time.strftime("%Y", lt) == time.strftime("%Y", today):
         return time.strftime("%d/%m ", lt) + hm
     return time.strftime("%d/%m/%Y", lt)
@@ -155,7 +162,7 @@ def format_when(ts: float | None) -> str:
 # --- Teclas dibujadas -----------------------------------------------------------
 def combo_text(combo: str) -> str:
     """«Ctrl+Shift+R» como se lee en el teclado."""
-    return combo.replace("Shift", "Mayús").replace("+", " + ")
+    return key_names(combo).replace("+", " + ")
 
 
 def paint_key(p: QPainter, r: QRectF, text: str, size: float = 14, back: str = "bg", fore: str = "text",

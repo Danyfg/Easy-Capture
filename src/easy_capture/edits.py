@@ -15,6 +15,7 @@ from pathlib import Path
 from PySide6.QtGui import QImage
 
 from . import config, paths
+from .i18n import tr
 
 
 @dataclass
@@ -48,7 +49,7 @@ def save(path: str, edit: Edit) -> None:
     temp = base.with_suffix(".tmp")
     try:
         if not edit.image.save(str(temp), "PNG", 80):
-            raise OSError(f"No se pudo escribir {temp}")
+            raise OSError(tr("No se pudo escribir {path}", path=temp))
         os.replace(temp, base)
     finally:
         temp.unlink(missing_ok=True)

@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPainterPath, QPen
 
+from ..i18n import language
 from .theme import head_font, qcolor
 
 TAPE = 18.0  # ancho de la cinta
@@ -138,7 +139,9 @@ def paint_grips(p: QPainter, points: list[QPointF]) -> None:
 
 
 def thousands(n: int) -> str:
-    return str(n) if n < 10000 else f"{n:,}".replace(",", ".")
+    if n < 10000:
+        return str(n)
+    return f"{n:,}" if language() == "en" else f"{n:,}".replace(",", ".")
 
 
 def size_text(w: int, h: int) -> str:

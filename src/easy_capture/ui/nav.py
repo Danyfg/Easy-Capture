@@ -5,6 +5,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
+from ..i18n import tr
 from . import icons
 from .motion import Glide, Tween
 from .theme import head_font, qcolor
@@ -198,8 +199,8 @@ class DelayRuler(QWidget):
         self.setFixedSize(210, 26)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setAccessibleName("Retardo")
-        self.setToolTip("Tiempo de espera antes de capturar: útil para abrir menús o colocar el ratón.")
+        self.setAccessibleName(tr("Retardo"))
+        self.setToolTip(tr("Tiempo de espera antes de capturar: útil para abrir menús o colocar el ratón."))
 
     @staticmethod
     def _x(seconds: float) -> float:

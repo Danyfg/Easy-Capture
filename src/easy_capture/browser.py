@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import config, cdp, paths, winapi
 from .cdp import CaptureResult, CdpError
+from .i18n import tr
 
 
 class BrowserError(RuntimeError):
@@ -98,7 +99,7 @@ def get_browser_window(hwnd: int, pid: int) -> BrowserWindow | None:
         if not url:  # Evitar tratar aplicaciones Electron como navegadores.
             return None
         family = "firefox" if cls == "MozillaWindowClass" else "chromium"
-        btype = BrowserType("other", "Navegador", family, ())
+        btype = BrowserType("other", tr("Navegador"), family, ())
     return BrowserWindow(hwnd, pid, btype, process_exe(pid), winapi.get_window_title(hwnd), url)
 
 
@@ -362,7 +363,7 @@ def pick_capture_browser(preferred: str = "auto") -> tuple[BrowserType, str]:
         if bt and bt.family == "chromium" and key in installed:
             return bt, installed[key]
     raise BrowserError(
-        "No se encontró Chrome, Edge ni Brave instalado para abrir el navegador de captura.",
+        tr("No se encontró Chrome, Edge ni Brave instalado para abrir el navegador de captura."),
         "no_browser",
     )
 
@@ -445,7 +446,7 @@ def launch_capture_browser(open_url: str = "", preferred: str = "auto", base_por
         port = int(state["port"])
         if open_url:
             _open_url_via_cdp(port, open_url)
-        return state, "El navegador de captura ya estaba abierto."
+        return state, tr("El navegador de captura ya estaba abierto.")
 
     # Cerrar instancias antiguas nuestras que no respondan
     rt = config.load_runtime()
@@ -458,7 +459,7 @@ def launch_capture_browser(open_url: str = "", preferred: str = "auto", base_por
                 if port:
                     if open_url:
                         _open_url_via_cdp(port, open_url)
-                    return {**old, "port": port}, "El navegador de captura ya estaba abierto."
+                    return {**old, "port": port}, tr("El navegador de captura ya estaba abierto.")
         except Exception:
             pass
 
@@ -481,7 +482,7 @@ def launch_capture_browser(open_url: str = "", preferred: str = "auto", base_por
     try:
         proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
     except Exception as exc:
-        raise BrowserError(f"No se pudo abrir {bt.name}: {exc}", "launch_failed")
+        raise BrowserError(tr("No se pudo abrir {name}: {error}", name=bt.name, error=exc), "launch_failed")
 
     deadline = time.monotonic() + 25.0
     while time.monotonic() < deadline:
@@ -491,10 +492,10 @@ def launch_capture_browser(open_url: str = "", preferred: str = "auto", base_por
             # El proceso lanzador pudo delegar en otra instancia; comprobamos de nuevo
             time.sleep(0.5)
             if not cdp.probe_port(port, timeout=0.4):
-                raise BrowserError(f"{bt.name} se cerró antes de activar el modo captura.", "launch_failed")
+                raise BrowserError(tr("{name} se cerró antes de activar el modo captura.", name=bt.name), "launch_failed")
         time.sleep(0.3)
     else:
-        raise BrowserError(f"{bt.name} tardó demasiado en activar el modo captura.", "launch_timeout")
+        raise BrowserError(tr("{name} tardó demasiado en activar el modo captura.", name=bt.name), "launch_timeout")
 
     state = {
         "pid": proc.pid,
@@ -506,7 +507,7 @@ def launch_capture_browser(open_url: str = "", preferred: str = "auto", base_por
         "started": time.time(),
     }
     config.update_runtime(capture_browser=state)
-    return state, f"{bt.name} abierto en modo captura."
+    return state, tr("{name} abierto en modo captura.", name=bt.name)
 
 
 def _open_url_via_cdp(port: int, url: str) -> None:
@@ -617,7 +618,7 @@ def capture_browser_page(
     bw = get_browser_window(hwnd, pid)
     if bw is None:
         raise BrowserError(
-            "La ventana activa no es un navegador compatible.",
+            tr("La ventana activa no es un navegador compatible."),
             "not_browser",
         )
     url = bw.url or read_active_url(hwnd, allow_clipboard_fallback=False)

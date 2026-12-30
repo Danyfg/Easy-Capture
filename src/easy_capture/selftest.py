@@ -34,6 +34,7 @@ def run_selftest() -> int:
         ("logotipo", paths.app_logo_path()),
         ("sonido", paths.resource_path("assets", "shutter.wav")),
         ("imagen de práctica", paths.resource_path("assets", "practica.png")),
+        ("imagen de práctica (inglés)", paths.resource_path("assets", "practica_en.png")),
     )
     for label, p in recursos:
         try:
@@ -225,10 +226,10 @@ def run_selftest() -> int:
         from PySide6.QtCore import QCoreApplication, QLibraryInfo
         from PySide6.QtWidgets import QApplication
 
-        from .app import install_spanish_translations
+        from .app import install_qt_translations
 
         _app = QApplication.instance() or QApplication(sys.argv[:1])
-        loaded = install_spanish_translations(_app)
+        loaded = install_qt_translations(_app, "es")
         cancel = QCoreApplication.translate("QPlatformTheme", "Cancel")
         yes = QCoreApplication.translate("QPlatformTheme", "&Yes").replace("&", "")
         if loaded and cancel == "Cancelar" and yes == "Sí":

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from PIL import Image
 
+from .i18n import tr
+
 MAX_SIDE = 32000  # por encima, muchos programas (y Qt) no abren la imagen
 MAX_PIXELS = 160_000_000
 BACKGROUNDS = {"white": ("Blanco", "#FFFFFF"), "black": ("Negro", "#000000"), "transparent": ("Transparente", "")}
@@ -37,7 +39,7 @@ def check(size: tuple[int, int]) -> str:
     """Motivo por el que ese tamaño no se puede guardar, o «»."""
     w, h = size
     if max(w, h) > MAX_SIDE or w * h > MAX_PIXELS:
-        return f"El resultado sería demasiado grande ({w} × {h} px). Quita alguna captura."
+        return tr("El resultado sería demasiado grande ({w} × {h} px). Quita alguna captura.", w=w, h=h)
     return ""
 
 
@@ -48,10 +50,10 @@ def join(paths: list[str], vertical: bool = True, gap: int = 0, same: bool = Fal
             with Image.open(path) as image:
                 sizes.append(image.size)
         except OSError as exc:
-            raise JoinError(f"No se pudo abrir «{path}».") from exc
+            raise JoinError(tr("No se pudo abrir «{path}».", path=path)) from exc
     size, rects = layout(sizes, vertical, gap, same)
     if len(paths) < 2:
-        raise JoinError("Elige al menos dos capturas.")
+        raise JoinError(tr("Elige al menos dos capturas."))
     if check(size):
         raise JoinError(check(size))
     color = BACKGROUNDS[background][1]
@@ -61,7 +63,7 @@ def join(paths: list[str], vertical: bool = True, gap: int = 0, same: bool = Fal
             with Image.open(path) as source:
                 image = source.convert("RGBA")
         except OSError as exc:
-            raise JoinError(f"No se pudo abrir «{path}».") from exc
+            raise JoinError(tr("No se pudo abrir «{path}».", path=path)) from exc
         if image.size != (w, h):
             image = image.resize((w, h), Image.Resampling.LANCZOS)
         if out.mode == "RGBA":
