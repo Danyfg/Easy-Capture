@@ -257,17 +257,38 @@ class TurnTests(Base):
         QTest.keyClick(self.ed, Qt.Key_H, Qt.ControlModifier)
         self.assertEqual(len(self.cv._undo), 2)
 
-    def test_menus_and_width(self):
-        for show, count in ((self.ed._show_picture_menu, 7), (self.ed._show_fill_menu, 6)):
-            opened = []
+    def fits(self):
+        # Sin pantalla la letra es otra y más ancha: no sirve para medir
+        return self.qt.platformName() == "offscreen" or self.ed._bar.layout().minimumSize().width() <= self.ed.width()
 
-            class Menu(editor.QMenu):
-                def exec(self, _pos):
-                    opened.append(len(self.actions()))
-
-            with patch.object(editor, "QMenu", Menu):
-                show()
-            self.assertEqual(opened, [count])
+    def test_options_fit(self):
+        """Cada herramienta enseña lo suyo y todo cabe en el ancho mínimo."""
+        self.ed.resize(self.ed.minimumSize())
+        shown = {"rect": ("colors", "fills", "size"), "marker": ("colors", "size"), "redact": ("colors", "cover"),
+                 "crop": ("crop",), "frame": ("frame",), "picture": ("picture",), None: (), "spot": (), "eraser": ()}
+        for tool, names in shown.items():
+            with self.subTest(tool):
+                self.ed._select_tool(tool)
+                visible = {name for name in ("colors", "fills", "size", "cover", "crop", "frame", "picture", "arrange")
+                           if getattr(self.ed.options, name).isVisible()}
+                self.assertEqual(visible, set(names))
+                self.assertTrue(self.ed._tool_buttons[tool].isChecked())
+                self.assertTrue(self.fits())
+        self.cv.annotations.clear()
+        a = ann("rect", 50, 50, 200, 150)
+        self.cv._add(a)
+        self.ed._select_tool("picture")
+        self.cv.select(a)  # al elegir una anotación, sus opciones sustituyen a las de la imagen
+        self.assertTrue(self.ed.options.arrange.isVisible())
+        self.assertTrue(self.ed.options.fills.isVisible())
+        self.assertTrue(self.ed.btn_view.isChecked())
+        self.assertTrue(self.fits())
+        self.ed.options.duplicate.click()
+        self.assertEqual(len(self.cv.annotations), 2)
+        self.ed.options.fill_swatches[3][1].click()
+        self.assertEqual(self.cv._sel["fill"], "#FFFFFF")
+        self.ed.options.remove.click()
+        self.assertEqual(len(self.cv.annotations), 1)
 
 
 class OpenTests(test_compose.Base):

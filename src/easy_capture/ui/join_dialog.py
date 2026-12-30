@@ -9,25 +9,21 @@ from PySide6.QtWidgets import (
     QDialog, QFileDialog, QHBoxLayout, QLabel, QListView, QListWidget, QListWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .. import joiner, winapi
-from . import dialogs, icons
-from .widgets import ComboBox, ToggleRow, make_button, make_label
+from .. import joiner
+from . import dialogs, icons, theme
+from .tape import paint_corners
+from .widgets import ComboBox, ToggleSwitch, make_button, make_label, set_prop
 
 THUMB = QSize(132, 88)
 PREVIEW = QSize(360, 400)
 GAPS = (("Sin separación", 0), ("Pequeña", 12), ("Mediana", 32), ("Grande", 64))
-_QSS = """
-QListWidget { background-color: #0A0D14; border: 1px solid #283046; border-radius: 10px; padding: 6px; }
-QListWidget::item { border: none; border-radius: 8px; padding: 4px; color: #8E98AF; }
-QListWidget::item:hover { background-color: #1B2130; }
-"""
 
 
 class JoinDialog(QDialog):
-    def __init__(self, entries: list[dict], selected: str = "", parent: QWidget | None = None):
+    def __init__(self, entries: list[dict], selected: str | list[str] = "", parent: QWidget | None = None,
+                 options: dict | None = None):
         super().__init__(parent)
         self.setWindowTitle("Unir capturas — Easy Capture")
-        self.setStyleSheet(_QSS)
         self.chosen: list[str] = []  # en el orden en que se unirán
         self._images: dict[str, QImage] = {}  # reducidas, para enseñarlas
         self._sizes: dict[str, tuple[int, int]] = {}
@@ -37,10 +33,11 @@ class JoinDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(12)
-        lay.addWidget(make_label("Haz clic en las capturas en el orden en que quieres unirlas.", "muted", self))
+        lay.addWidget(make_label("Haz clic en las capturas en el orden en que quieres unirlas.", "note", self))
         body = QHBoxLayout()
         body.setSpacing(14)
         self.list = QListWidget(self)
+        self.list.setObjectName("shelf")
         self.list.setViewMode(QListView.ViewMode.IconMode)
         self.list.setResizeMode(QListView.ResizeMode.Adjust)
         self.list.setMovement(QListView.Movement.Static)
@@ -57,42 +54,42 @@ class JoinDialog(QDialog):
         self.preview.setFixedSize(PREVIEW)
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setWordWrap(True)
-        self.preview.setStyleSheet("background-color: #0A0D14; border-radius: 10px; color: #8E98AF; padding: 8px;")
+        self.preview.setObjectName("stage")
         side.addWidget(self.preview)
-        self.info = make_label("", "groupDesc", self, wrap=True)
+        self.info = make_label("", "note", self, wrap=True)
         self.info.setFixedWidth(PREVIEW.width())
         side.addWidget(self.info)
         side.addStretch(1)
         body.addLayout(side)
         lay.addLayout(body, 1)
 
-        options = QHBoxLayout()
-        options.setSpacing(10)
+        choices = QHBoxLayout()
+        choices.setSpacing(10)
         self.combo_way = self._combo((("Una debajo de otra", True), ("Una al lado de otra", False)), 190)
         self.combo_gap = self._combo(GAPS, 160)
         self.combo_back = self._combo([(name, key) for key, (name, _c) in joiner.BACKGROUNDS.items()], 150)
         for text, combo in (("Colocar", self.combo_way), ("Separación", self.combo_gap), ("Fondo", self.combo_back)):
-            options.addWidget(make_label(text, "fieldLabel", self))
-            options.addWidget(combo)
-            options.addSpacing(6)
-        self.same = ToggleRow("Igualar tamaño", False, "Amplía las más estrechas (o bajas) hasta igualar a la mayor.")
+            choices.addWidget(make_label(text, None, self))
+            choices.addWidget(combo)
+            choices.addSpacing(6)
+        self.same = ToggleSwitch("Igualar tamaño", False, "Amplía las más estrechas (o bajas) hasta igualar a la mayor.")
         self.same.toggled.connect(lambda _on: self._refresh())
-        options.addWidget(self.same)
-        options.addStretch(1)
-        lay.addLayout(options)
+        choices.addWidget(self.same)
+        choices.addStretch(1)
+        lay.addLayout(choices)
 
         foot = QHBoxLayout()
         foot.setSpacing(8)
-        add = make_button("Añadir archivos…", "secondaryBtn", "folder", "#DCE3F5", 16, self)
+        add = make_button("Añadir archivos…", "tinted", "folder", self)
         add.setAutoDefault(False)
         add.clicked.connect(self._add_files)
         foot.addWidget(add)
         foot.addStretch(1)
-        cancel = make_button("Cancelar", "secondaryBtn", parent=self)
+        cancel = make_button("Cancelar", "flat", parent=self)
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
         foot.addWidget(cancel)
-        self.btn_join = make_button("Unir", "primaryBtnSmall", "join", "#FFFFFF", 16, self)
+        self.btn_join = make_button("Unir", "primary", "join", self)
         self.btn_join.setDefault(True)
         self.btn_join.clicked.connect(self.accept)
         foot.addWidget(self.btn_join)
@@ -104,8 +101,12 @@ class JoinDialog(QDialog):
         for entry in entries:
             if entry.get("kind") != "video" and entry.get("path"):
                 self._add(os.path.normpath(entry["path"]))
-        if selected:
-            self.toggle(os.path.normpath(selected))
+        for path in [selected] if isinstance(selected, str) else selected:
+            if path:
+                self.toggle(os.path.normpath(path))
+        if options:
+            for combo, key in ((self.combo_way, "vertical"), (self.combo_gap, "gap"), (self.combo_back, "background")):
+                combo.setCurrentIndex(max(0, combo.findData(options[key])))
         self._refresh()
         self.resize(self.sizeHint().width(), 620)
 
@@ -158,14 +159,14 @@ class JoinDialog(QDialog):
     def _draw_item(self, path: str) -> None:
         pm = QPixmap(THUMB * 2)
         pm.setDevicePixelRatio(2)
-        pm.fill(QColor("#151924"))
+        pm.fill(theme.qcolor("sunk"))
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         box = QRectF(0, 0, THUMB.width(), THUMB.height())
         image = self._images.get(path)
         if image is None:
-            p.drawPixmap(box.center() - QRectF(0, 0, 24, 24).center(), icons.pixmap("image", "#657089", 24, 1.7))
+            p.drawPixmap(box.center() - QRectF(0, 0, 24, 24).center(), icons.pixmap("image", "control", 24))
         else:
             size = image.size().scaled(THUMB, Qt.AspectRatioMode.KeepAspectRatio)
             r = QRectF(0, 0, size.width(), size.height())
@@ -173,16 +174,13 @@ class JoinDialog(QDialog):
             p.drawImage(r, image)
         if path in self.chosen:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(93, 124, 255, 60))
-            p.drawRect(box)
-            badge = QRectF(6, 6, 26, 26)
-            p.setBrush(QColor("#5D7CFF"))
+            paint_corners(p, box.adjusted(1.5, 1.5, -1.5, -1.5), "accent", 3, 14, edge=True)
+            badge = QRectF(8, 8, 28, 28)
+            p.setBrush(theme.qcolor("accent"))
             p.drawEllipse(badge)
-            p.setPen(QColor("#FFFFFF"))
-            font = p.font()
-            font.setBold(True)
-            p.setFont(font)
-            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(self.chosen.index(path) + 1))
+            p.setPen(theme.qcolor("on_accent"))
+            p.setFont(theme.head_font(15, 600))
+            p.drawText(badge.translated(0, 1), Qt.AlignmentFlag.AlignCenter, str(self.chosen.index(path) + 1))
         p.end()
         self._items[path].setIcon(QIcon(pm))
 
@@ -220,7 +218,7 @@ class JoinDialog(QDialog):
         size, rects = joiner.layout([self._sizes[p] for p in self.chosen], o["vertical"], o["gap"], o["same"])
         problem = joiner.check(size)
         self.btn_join.setEnabled(len(self.chosen) >= 2 and not problem)
-        self.info.setStyleSheet("color: #FFB454;" if problem else "")
+        set_prop(self.info, "state", "error" if problem else "")
         if len(self.chosen) < 2:
             self.info.setText("Elige al menos dos capturas.")
         else:
@@ -240,11 +238,11 @@ class JoinDialog(QDialog):
             if path in self._images:
                 p.drawImage(r, self._images[path])
             else:
-                p.fillRect(r, QColor("#232B3E"))
+                p.fillRect(r, theme.qcolor("sunk"))
         p.end()
         pm.setDevicePixelRatio(2)
         self.preview.setPixmap(pm)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        winapi.set_dark_titlebar(int(self.winId()))
+        theme.titlebar(self)

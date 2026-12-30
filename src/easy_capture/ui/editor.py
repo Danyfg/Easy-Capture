@@ -10,54 +10,33 @@ from functools import lru_cache
 from PIL import Image, ImageFilter
 from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetricsF, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap,
-    QPolygonF, QRegion, QTransform,
+    QColor, QFont, QFontMetricsF, QImage, QImageReader, QPainter, QPainterPath, QPen, QPolygonF, QRegion, QTransform,
 )
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu,
-    QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QApplication, QColorDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QPlainTextEdit,
+    QScrollArea, QWidget,
 )
-from PySide6.QtWidgets import QSizePolicy
 
 from .. import capture_service, config, edits, framing, ocr, qr, sensitive, winapi
 from ..exporter import IMAGE_FORMATS
-from . import dialogs, icons
-from .frame_dialog import FrameDialog
+from . import dialogs, theme
+from .editor_tools import COVER_TYPES, FILL_TYPES, PANELS, OptionsBar, ToolRail
 from .reading import QrDialog, ReadTask, TextDialog
-from .theme import COLORS, preferred_font
-from .widgets import make_button, make_label, set_prop
+from .tape import paint_corners, paint_grips, paint_tapes, size_text
+from .theme import qcolor
+from .widgets import format_when, make_button, make_label, make_menu, menu_icon, set_icon
 
 ANNOT_COLOR = "#FF3B4E"
 
-# Paleta rápida del editor
-SWATCHES: list[tuple[str, str]] = [
-    ("#FF3B4E", "Rojo"),
-    ("#FF9500", "Naranja"),
-    ("#FFD60A", "Amarillo"),
-    ("#34C759", "Verde"),
-    ("#0A84FF", "Azul"),
-    ("#AF52DE", "Morado"),
-    ("#FFFFFF", "Blanco"),
-    ("#111111", "Negro"),
-]
-
-# Grosor / tamaño: (etiqueta, multiplicador)
-SIZES: list[tuple[str, float]] = [("Fino", 0.6), ("Medio", 1.0), ("Grueso", 1.7)]
-
 TEXT_TYPES = ("text", "bubble", "textbox")
 BOX_TYPES = ("bubble", "textbox")
-COVER_TYPES = ("pixelate", "blur", "redact")  # ocultan lo que hay debajo
-FILL_TYPES = ("rect", "ellipse")
 LINE_TYPES = ("arrow", "line")
 PLAIN_TYPES = ("spot", "image")  # sin color ni grosor
 SPOT_DIM = QColor(8, 11, 20, 155)  # lo que queda fuera del foco
-CROP_RATIOS = (("Libre", None), ("1:1", 1.0), ("4:3", 4 / 3), ("3:2", 3 / 2), ("16:9", 16 / 9), ("9:16", 9 / 16))
 PICTURE_FILTER = "Imágenes (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"
 
-# Relleno de rectángulos y círculos: "" (ninguno), "same", "soft" (deja ver lo de debajo) o un color
-FILLS = (("", "Sin relleno"), ("same", "Del mismo color"), ("soft", "Del mismo color, transparente"),
-         ("#FFFFFF", "Blanco"), ("#111111", "Negro"))
 TEXT_FONT_FAMILY = "Segoe UI"
+CANVAS_EDGE = 28  # aire alrededor de la imagen: ahí caben los tiradores y las cintas
 
 # Último estilo elegido (se recuerda entre ventanas del editor mientras la app está abierta)
 # El marcador recuerda su propio color, para no resaltar en el rojo de las flechas
@@ -67,6 +46,7 @@ _last_style: dict = {
     "color": ANNOT_COLOR, "marker_color": MARKER_COLOR, "redact_color": "#111111", "wmul": 1.0,
     "fill": "", "outside": False,  # outside: ocultar lo de fuera de la zona, no lo de dentro
 }
+_last_frame: dict = dict(framing.DEFAULT)  # el último fondo, para repetirlo en la siguiente captura
 _COLOR_KEYS = {"marker": "marker_color", "redact": "redact_color"}
 
 
@@ -875,10 +855,10 @@ class EditorCanvas(QWidget):
         self._crop_drag: tuple[str, float, float, QRectF] | None = None
         self.crop_ratio: float | None = None  # ancho / alto; None: libre
         self._crop_base: QRectF | None = None  # lo elegido a mano, de donde parten las proporciones
-        # Estados anteriores: (imagen, anotaciones). Qt y las listas comparten los
+        # Estados anteriores: (imagen, anotaciones, fondo). Qt y las listas comparten los
         # datos sin cambios, así que cada paso ocupa muy poco.
-        self._undo: list[tuple[QImage, list[dict]]] = []
-        self._redo: list[tuple[QImage, list[dict]]] = []
+        self._undo: list[tuple[QImage, list[dict], dict | None]] = []
+        self._redo: list[tuple[QImage, list[dict], dict | None]] = []
         self._sel: dict | None = None  # anotación seleccionada
         # Arrastre de la selección: (parte, x, y, anotación original, ¿ya se movió?)
         self._sel_drag: tuple[str, float, float, dict, bool] | None = None
@@ -923,6 +903,18 @@ class EditorCanvas(QWidget):
     @property
     def outside(self) -> bool:
         return bool(self._sel.get("outside")) if self._sel else _last_style["outside"]
+
+    def set_frame(self, frame: dict | None, step: bool = True) -> None:
+        """Fondo de la captura. Con `step`, se puede deshacer."""
+        frame = None if framing.is_plain(frame) else dict(frame)
+        if frame == self.frame:
+            return
+        if step:
+            self._push_undo()
+        self.frame = frame
+        self.changed.emit()
+        self.image_replaced.emit()
+        self.update()
 
     def set_outside(self, on: bool) -> None:
         """Ocultar lo de fuera de la zona en vez de lo de dentro."""
@@ -987,7 +979,7 @@ class EditorCanvas(QWidget):
 
     def _push_undo(self) -> None:
         """Guarda el estado actual; se llama antes de cada cambio."""
-        self._undo.append((self.image, list(self.annotations)))
+        self._undo.append((self.image, list(self.annotations), self.frame))
         self._redo.clear()
 
     def _replace(self, old: dict, new: dict | None) -> None:
@@ -1076,13 +1068,14 @@ class EditorCanvas(QWidget):
         # A mitad de un arrastre se perdería el estado de partida
         if not source or self._sel_drag or self._draft or self._erase_from:
             return
-        size = self.image.size()
-        target.append((self.image, self.annotations))
-        self.image, self.annotations = source.pop()
+        before = self.image.size(), self.frame
+        target.append((self.image, self.annotations, self.frame))
+        self.image, self.annotations, self.frame = source.pop()
         self._hover = None
         self.select(None)
         self.changed.emit()
-        if self.image.size() != size:
+        self.style_changed.emit()
+        if (self.image.size(), self.frame) != before:
             self.image_replaced.emit()
         self.update()
 
@@ -1173,7 +1166,7 @@ class EditorCanvas(QWidget):
         dialog.setIntValue(ann["n"])
         dialog.setOkButtonText("Aceptar")
         dialog.setCancelButtonText("Cancelar")
-        winapi.set_dark_titlebar(int(dialog.winId()))
+        theme.titlebar(dialog)
         if dialog.exec():
             self.set_step_number(ann, dialog.intValue())
 
@@ -1322,18 +1315,15 @@ class EditorCanvas(QWidget):
         shade.setFillRule(Qt.FillRule.OddEvenFill)
         shade.addRect(target)
         shade.addRect(r)
-        p.fillPath(shade, QColor(5, 8, 16, 165))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor("#FFFFFF"), 1.5))
-        p.drawRect(r)
-        if min(r.width(), r.height()) < 24:
-            return
-        p.setPen(QPen(QColor("#5D7CFF"), 1.5))
-        p.setBrush(QColor("#FFFFFF"))
-        for x in (r.left(), r.center().x(), r.right()):
-            for y in (r.top(), r.center().y(), r.bottom()):
-                if (x, y) != (r.center().x(), r.center().y()):
-                    p.drawRect(QRectF(x - 4, y - 4, 8, 8))
+        p.fillPath(shade, QColor(11, 14, 13, 140))
+        paint_tapes(p, r, self.scale, QRectF(self.visibleRegion().boundingRect()))
+        if min(r.width(), r.height()) >= 60:  # los tercios, para encuadrar
+            p.setPen(QPen(QColor(255, 255, 255, 115), 1.0))
+            for i in (1, 2):
+                x, y = r.left() + r.width() * i / 3, r.top() + r.height() * i / 3
+                p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
+                p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
+        paint_corners(p, r, "accent", 4.5, 22, edge=True)
 
     # --- selección ---------------------------------------------------------------
     def select(self, ann: dict | None) -> None:
@@ -1401,16 +1391,13 @@ class EditorCanvas(QWidget):
             return
         def to_screen(pt: QPointF) -> QPointF:
             return QPointF(self.offset.x() + pt.x() * self.scale, self.offset.y() + pt.y() * self.scale)
-        p.setBrush(Qt.BrushStyle.NoBrush)
+        parts = handles(self._sel)
         if self._sel["type"] not in LINE_TYPES:
             r = edit_box(self._sel)
-            p.setPen(QPen(QColor("#5D7CFF"), 1.3, Qt.PenStyle.DashLine))
-            p.drawRect(QRectF(to_screen(r.topLeft()), to_screen(r.bottomRight())))
-        p.setPen(QPen(QColor("#5D7CFF"), 1.5))
-        p.setBrush(QColor("#FFFFFF"))
-        for pt in handles(self._sel).values():
-            c = to_screen(pt)
-            p.drawRect(QRectF(c.x() - 4, c.y() - 4, 8, 8))
+            paint_corners(p, QRectF(to_screen(r.topLeft()), to_screen(r.bottomRight())), "accent", 4.0, 16, edge=True)
+            if "lt" in parts:
+                parts = {part: pt for part, pt in parts.items() if len(part) == 1}  # las esquinas ya se ven
+        paint_grips(p, [to_screen(pt) for pt in parts.values()])
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton and self.tool is None and self._editor is None:
@@ -1503,7 +1490,7 @@ class EditorCanvas(QWidget):
         if ed is None or ann is None:
             return
         tc = text_color_for(ann)
-        sel_bg = "rgba(10,132,255,110)"
+        sel_bg = "rgba(255,207,36,130)"
         px = max(1, int(round(float(ann.get("size", 20.0)) * self.scale)))
         # La hoja de estilos global define la fuente: hay que fijarla aquí también
         qss = (
@@ -1738,9 +1725,19 @@ class EditorCanvas(QWidget):
             return
         super().keyPressEvent(event)
 
+    @staticmethod
+    def _paint_dashes(p: QPainter, r: QRectF, color: str) -> None:
+        """Marco discontinuo de dos tonos: se ve sobre cualquier imagen."""
+        for tone, style in (("float", Qt.PenStyle.SolidLine), (color, Qt.PenStyle.DashLine)):
+            pen = QPen(qcolor(tone), 1.6, style)
+            pen.setCosmetic(True)
+            p.setPen(pen)
+            p.drawRect(r)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#0A0D14"))
+        p.fillRect(self.rect(), qcolor("canvas"))
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
@@ -1756,9 +1753,9 @@ class EditorCanvas(QWidget):
         p.drawImage(target, self.image)
         if not self.frame:
             # borde sutil alrededor de la imagen
-            p.setPen(QPen(QColor(255, 255, 255, 26), 1.0))
+            p.setPen(QPen(QColor(0, 0, 0, 60), 1.0))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRect(target.adjusted(0.5, 0.5, -0.5, -0.5))
+            p.drawRect(target.adjusted(-0.5, -0.5, 0.5, 0.5))
         p.translate(self.offset)
         p.scale(self.scale, self.scale)
         # Un texto que se corrige se pinta en su sitio, sin cambiar de orden
@@ -1772,32 +1769,18 @@ class EditorCanvas(QWidget):
         paint_annotations(p, shown, self.scale, lw, self.image, visible)
         if self._hover is not None:
             erasing = self.tool == "eraser"
-            pen = QPen(QColor("#FF5F6D" if erasing else "#5D7CFF"), 1.6, Qt.PenStyle.DashLine)
-            pen.setCosmetic(True)
-            p.setPen(pen)
-            p.setBrush(QColor(255, 95, 109, 40) if erasing else Qt.BrushStyle.NoBrush)
+            p.setBrush(QColor(255, 74, 69, 50) if erasing else Qt.BrushStyle.NoBrush)
             m = 4 / self.scale
-            p.drawRect(annotation_bounds(self._hover, lw).adjusted(-m, -m, m, m))
+            self._paint_dashes(p, annotation_bounds(self._hover, lw).adjusted(-m, -m, m, m), "record" if erasing else "accent")
         p.restore()
         self._paint_selection(p)
         self._paint_crop(p, target)
         # marco discontinuo alrededor del texto que se está escribiendo
         if self._editor is not None:
             g = QRectF(self._editor.geometry()).adjusted(-4, -3, 4, 3)
-            pen = QPen(QColor(10, 132, 255, 220), 1.2, Qt.PenStyle.DashLine)
-            p.setPen(pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(g, 3, 3)
+            self._paint_dashes(p, g, "accent")
         p.end()
-
-
-# --- selector de color -------------------------------------------------------
-def _swatch_qss(color: str, ring: str = "#2A3350") -> str:
-    return (
-        f"QPushButton {{ background-color: {color}; border: 2px solid {ring}; border-radius: 11px; }}"
-        "QPushButton:hover { border-color: #8EA2E8; }"
-        "QPushButton:checked { border: 3px solid #FFFFFF; }"
-    )
 
 
 # --- ventana visor/editor ---------------------------------------------------
@@ -1815,7 +1798,7 @@ class EditorWindow(QWidget):
         self.settings = settings
         self.setWindowTitle(f"Easy Capture — {os.path.basename(path)}")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        self.setMinimumSize(860, 560)
+        self.setMinimumSize(1100, 560)
         self.setAcceptDrops(True)
         self.fit_mode = True
         self.zoom_factor = 1.0
@@ -1832,203 +1815,204 @@ class EditorWindow(QWidget):
             QTimer.singleShot(0, self.close)
             self.image = QImage(10, 10, QImage.Format.Format_RGB888)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 12, 12, 12)
-        outer.setSpacing(10)
+        self._panel = ""  # «Fondo» o «Imagen»: no dibujan, enseñan sus opciones
+        self._frame_style = dict(_last_frame)
+        self._sliding = False
+
+        outer = QGridLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.setObjectName("root")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         self.scroll = QScrollArea(self)
+        self.scroll.setObjectName("mesa")
         self.scroll.setWidgetResizable(False)
         self.scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setStyleSheet("QScrollArea { background-color: #0A0D14; border-radius: 10px; }")
         self.canvas = EditorCanvas(self.image, self)
         if saved is not None:
             self.canvas.annotations, self.canvas.frame = saved.annotations, saved.frame
+            self._frame_style.update(saved.frame or {})
         self.canvas.changed.connect(self._canvas_changed)
         self.canvas.image_replaced.connect(self.zoom_fit)
         self.canvas.crop_changed.connect(self._sync_crop_bar)
         self.canvas.style_changed.connect(self._sync_style)
         self.scroll.setWidget(self.canvas)
         self.scroll.viewport().installEventFilter(self)
-        top_bar = self._build_bar()
-        outer.addWidget(top_bar)
-        tools_bar = self._build_tools_bar()
-        outer.addWidget(tools_bar)
-        self.setMinimumWidth(max(860, *(bar.minimumSizeHint().width() + 24 for bar in (top_bar, tools_bar))))
-        outer.addWidget(self.scroll, 1)
+        outer.addWidget(self._build_bar(), 0, 0, 1, 2)
+        outer.addWidget(self._build_rail(), 1, 0)
+        outer.addWidget(self.scroll, 1, 1)
+        outer.addWidget(self._build_status(), 2, 0, 1, 2)
+        outer.setRowStretch(1, 1)
+        outer.setColumnStretch(1, 1)
+        self._sync_style()
 
         self._flash = QLabel(self)
         self._flash.setStyleSheet(
-            "background-color: rgba(20, 26, 42, 235); color: #EAF0FF; border: 1px solid #3B4A72;"
-            "border-radius: 9px; padding: 8px 16px; font-weight: 600;"
+            f"background-color: {theme.color('float')}; color: {theme.color('float_text')};"
+            "border-radius: 6px; padding: 9px 16px;"
         )
         self._flash.hide()
         self._flash_timer = QTimer(self)
         self._flash_timer.setSingleShot(True)
         self._flash_timer.timeout.connect(self._flash.hide)
 
-        self._crop_bar = self._build_crop_bar()
-        self._crop_bar.hide()
-        self._cover_bar = self._build_cover_bar()
-        self._cover_bar.hide()
-
         self._update_info()
         geo = self.screen().availableGeometry() if self.screen() is not None else None
         if geo is not None:
             w = min(1440, geo.width() - 60)
             h = min(940, geo.height() - 60)
-            self.resize(max(900, w), max(600, h))
+            self.resize(max(1100, w), max(560, h))
             self.move(geo.x() + (geo.width() - self.width()) // 2, geo.y() + (geo.height() - self.height()) // 2)
         else:
             self.resize(1280, 820)
 
     # --- barras -----------------------------------------------------------------
-    def _tool_btn(self, text: str, icon_name: str, checkable: bool = False, tooltip: str = "") -> QPushButton:
-        btn = QPushButton(text, self)
-        btn.setObjectName("toolBtn")
-        btn.setIcon(icons.icon(icon_name, "#C7D1E6", 18))
-        btn.setIconSize(QSize(18, 18))
-        btn.setCheckable(checkable)
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        if tooltip:
-            btn.setToolTip(tooltip)
-        return btn
-
-    def _build_bar(self) -> QFrame:
-        """Barra superior: zoom y acciones del archivo."""
-        bar = QFrame(self)
+    def _build_bar(self) -> QWidget:
+        """Arriba: deshacer, opciones de la herramienta y lo que se hace con la imagen."""
+        self._bar = bar = QWidget(self)
         bar.setObjectName("editorBar")
+        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        bar.setFixedHeight(52)
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(8, 7, 8, 7)
+        lay.setContentsMargins(15, 4, 12, 4)
         lay.setSpacing(4)
 
-        self.btn_zoom_out = self._tool_btn("", "minus", False, "Reducir zoom (Ctrl+rueda)")
-        self.btn_zoom_out.setIconSize(QSize(16, 16))
-        self.btn_zoom_out.clicked.connect(lambda: self.zoom_step(1 / 1.25))
-        lay.addWidget(self.btn_zoom_out)
-        self.info_label = make_label("", "muted", bar)
-        self.info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.info_label.setMinimumWidth(150)
-        lay.addWidget(self.info_label)
-        self.btn_zoom_in = self._tool_btn("", "plus", False, "Ampliar zoom (Ctrl+rueda)")
-        self.btn_zoom_in.setIconSize(QSize(16, 16))
-        self.btn_zoom_in.clicked.connect(lambda: self.zoom_step(1.25))
-        lay.addWidget(self.btn_zoom_in)
-        self.btn_fit = self._tool_btn("", "zoom", False, "Ajustar a la ventana")
-        self.btn_fit.clicked.connect(self.zoom_fit)
-        lay.addWidget(self.btn_fit)
+        self.btn_undo = make_button("", "icon", "undo", bar, tip="Deshacer", key="Ctrl + Z")
+        self.btn_undo.clicked.connect(self.canvas.undo)
+        self.btn_redo = make_button("", "icon", "redo", bar, tip="Rehacer", key="Ctrl + Y")
+        self.btn_redo.clicked.connect(self.canvas.redo)
+        for i, btn in enumerate((self.btn_undo, self.btn_redo)):
+            btn.setEnabled(False)
+            lay.addWidget(btn)
+            lay.addSpacing(6 if i == 0 else 21)
 
-        lay.addStretch(1)
+        self.options = options = OptionsBar(bar)
+        lay.addWidget(options, 1)
+        self._swatch_buttons = options.swatches
+        for color, sw in options.swatches:
+            sw.clicked.connect(lambda _checked=False, c=color: self._set_color(c))
+        self.btn_custom_color = options.custom
+        options.custom.clicked.connect(self._pick_custom_color)
+        for fill, sw in options.fill_swatches:
+            sw.clicked.connect(lambda _checked=False, f=fill: self._set_fill(f))
+        options.custom_fill.clicked.connect(self._pick_fill)
+        self.size_combo = options.size
+        options.size.currentIndexChanged.connect(lambda i: self.canvas.set_style(wmul=float(options.size.itemData(i))))
+        self._cover_bar = options.cover
+        options.cover.currentIndexChanged.connect(lambda i: self.canvas.set_outside(bool(options.cover.itemData(i))))
 
-        self.btn_ocr = make_button("Copiar texto", "secondaryBtn", "ocr", "#DCE3F5", 16, bar)
-        self.btn_ocr.setToolTip("Leer el texto de la imagen para copiarlo")
-        self.btn_ocr.clicked.connect(self._read_text)
-        lay.addWidget(self.btn_ocr)
-        self.btn_qr = self._tool_btn("", "qr", False, "Leer los códigos QR de la imagen")
-        self.btn_qr.clicked.connect(self._read_qr)
-        lay.addWidget(self.btn_qr)
-        self.btn_hide = make_button("Ocultar datos", "secondaryBtn", "shield", "#DCE3F5", 16, bar)
-        self.btn_hide.setToolTip("Buscar correos, teléfonos, tarjetas… y taparlos. Qué se oculta se elige en Ajustes.")
-        self.btn_hide.clicked.connect(self._hide_sensitive)
-        lay.addWidget(self.btn_hide)
-        self.btn_copy = make_button("Copiar", "secondaryBtn", "copy", "#DCE3F5", 16, bar)
-        self.btn_copy.clicked.connect(self._copy)
-        lay.addWidget(self.btn_copy)
-        self.btn_export = make_button("Exportar", "secondaryBtn", "export", "#DCE3F5", 16, bar)
-        self.btn_export.setToolTip("Guardar una copia en PDF, JPG, WebP o PNG")
-        self.btn_export.clicked.connect(self._show_export_menu)
-        lay.addWidget(self.btn_export)
-        self.btn_pin = self._tool_btn("", "pin", False, "Fijar: dejarla flotando encima de las demás ventanas")
+        self._crop_bar, self.crop_label = options.crop, options.crop_label
+        self.ratio_combo = options.ratio
+        options.ratio.currentIndexChanged.connect(lambda i: self.canvas.set_crop_ratio(options.ratio.itemData(i)))
+        self.btn_crop_cancel, self.btn_crop_apply = options.crop_cancel, options.crop_apply
+        options.crop_cancel.clicked.connect(lambda: self._select_tool(None))
+        options.crop_apply.clicked.connect(self._apply_crop)
+
+        for key, sw in options.tones.items():
+            sw.clicked.connect(lambda _checked=False, k=key: self._change_frame(background=k))
+        options.custom_tone.clicked.connect(self._pick_tone)
+        for key, slider in options.sliders.items():
+            slider.valueChanged.connect(lambda value, k=key: self._change_frame(**{k: value}))
+            slider.sliderPressed.connect(lambda: setattr(self, "_sliding", False))
+        options.frame_remove.clicked.connect(self._remove_frame)
+
+        for how, btn in options.turns.items():
+            btn.clicked.connect(lambda _checked=False, h=how: self._turn(h))
+        options.insert.clicked.connect(self._insert_picture)
+        options.paste.clicked.connect(self._paste_picture)
+        options.duplicate.clicked.connect(self.canvas.duplicate_selected)
+        options.order.clicked.connect(self._show_order_menu)
+        options.remove.clicked.connect(self.canvas.delete_selected)
+
+        lay.addSpacing(12)
+        self.btn_pin = make_button("", "icon", "pin", bar, tip="Fijar: dejarla flotando encima de las demás ventanas")
         self.btn_pin.clicked.connect(lambda: self.pin_requested.emit(self._flat(), self.path))
-        lay.addWidget(self.btn_pin)
-        self.btn_print = self._tool_btn("", "print", False, "")
-        self.btn_print.setToolTip("Imprimir (Ctrl+P)")
+        self.btn_print = make_button("", "icon", "print", bar, tip="Imprimir", key="Ctrl + P")
         self.btn_print.clicked.connect(self._print)
-        lay.addWidget(self.btn_print)
-        self.btn_save = make_button("Guardar", "primaryBtnSmall", "save", "#FFFFFF", 16, bar)
+        self.btn_export = make_button("", "icon", "export", bar, tip="Exportar: guardar una copia en PDF, JPG, WebP o PNG")
+        self.btn_export.clicked.connect(self._show_export_menu)
+        self.btn_copy = make_button("Copiar", "flat", "copy", bar, tip="Copiar la imagen", key="Ctrl + C")
+        self.btn_copy.clicked.connect(self._copy)
+        self.btn_save = make_button("Guardar", "primary", "save", bar, tip="Guardar los cambios", key="Ctrl + S")
         self.btn_save.clicked.connect(self._save)
-        lay.addWidget(self.btn_save)
-        self.btn_folder = self._tool_btn("", "folder", False, "Abrir carpeta")
-        self.btn_folder.clicked.connect(self._open_folder)
-        lay.addWidget(self.btn_folder)
-        self.btn_delete = self._tool_btn("", "trash", False, "Eliminar captura")
-        self.btn_delete.clicked.connect(self._delete)
-        lay.addWidget(self.btn_delete)
-        self.btn_close = self._tool_btn("", "close", False, "Cerrar (Esc)")
-        self.btn_close.clicked.connect(self.close)
-        lay.addWidget(self.btn_close)
+        for btn in (self.btn_pin, self.btn_print, self.btn_export, self.btn_copy, self.btn_save):
+            lay.addWidget(btn)
         return bar
 
-    def _build_crop_bar(self) -> QFrame:
-        """Barra flotante para confirmar o cancelar el recorte."""
-        bar = QFrame(self)
+    def _fit_bar(self) -> None:
+        """Si la ventana es estrecha, sobran por orden: «Copiar», el nombre de la herramienta y «Guardar»."""
+        for level in range(4):
+            for btn, text, icon_name, last in ((self.btn_copy, "Copiar", "copy", 1), (self.btn_save, "Guardar", "save", 3)):
+                text = text if level < last else ""
+                if btn.text() != text:
+                    btn.setText(text)
+                    set_icon(btn, icon_name)
+            self.options.title.setVisible(level < 2)
+            self.options.layout().activate()
+            self._bar.layout().activate()
+            if self._bar.layout().minimumSize().width() <= self.width():
+                return
+
+    def _build_rail(self) -> QWidget:
+        self.rail = ToolRail(self)
+        for attr, btn in self.rail.buttons.items():
+            setattr(self, attr, btn)
+        self._tool_buttons = self.rail.tools
+        self.rail.chosen.connect(self._select_tool)
+        self.btn_ocr.clicked.connect(self._read_text)
+        self.btn_qr.clicked.connect(self._read_qr)
+        self.btn_hide.clicked.connect(self._hide_sensitive)
+        return self.rail
+
+    def _build_status(self) -> QWidget:
+        """Abajo: qué imagen es, su archivo y el zoom."""
+        bar = QWidget(self)
         bar.setObjectName("editorBar")
+        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        bar.setFixedHeight(36)
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(14, 8, 8, 8)
-        lay.setSpacing(8)
-        self.ratio_combo = QComboBox(bar)
-        for name, ratio in CROP_RATIOS:
-            self.ratio_combo.addItem(name, ratio)
-        self.ratio_combo.setToolTip("Proporción del recorte")
-        self.ratio_combo.setFixedWidth(92)
-        self.ratio_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.ratio_combo.currentIndexChanged.connect(
-            lambda i: self.canvas.set_crop_ratio(self.ratio_combo.itemData(i)))
-        lay.addWidget(self.ratio_combo)
-        self.crop_label = make_label("", "muted", bar)
-        self.crop_label.setMinimumWidth(150)
-        lay.addWidget(self.crop_label)
-        self.btn_crop_cancel = make_button("Cancelar", "secondaryBtn", None, "#DCE3F5", 16, bar)
-        self.btn_crop_cancel.setToolTip("Cancelar el recorte (Esc)")
-        self.btn_crop_cancel.clicked.connect(lambda: self._select_tool(None))
-        lay.addWidget(self.btn_crop_cancel)
-        self.btn_crop_apply = make_button("Recortar", "primaryBtnSmall", "crop", "#FFFFFF", 16, bar)
-        self.btn_crop_apply.setToolTip("Aplicar el recorte (Intro)")
-        self.btn_crop_apply.clicked.connect(self._apply_crop)
-        lay.addWidget(self.btn_crop_apply)
+        lay.setContentsMargins(16, 0, 10, 2)
+        lay.setSpacing(6)
+        entry = next((e for e in config.load_history() if os.path.normcase(e.get("path", "")) == os.path.normcase(self.path)), {})
+        kind = config.KIND_LABELS.get(entry.get("kind", ""), "")
+        name = make_label(f"{kind} · {format_when(entry.get('created'))}" if kind else os.path.basename(self.path), "muted", bar)
+        name.setToolTip(self.path)
+        lay.addWidget(name)
+        lay.addSpacing(8)
+        self.size_label = make_label("", "figure", bar)
+        self.size_label.setToolTip("Tamaño de la imagen al guardarla")
+        lay.addWidget(self.size_label)
+        lay.addSpacing(10)
+        self.btn_folder = make_button("Abrir carpeta", "flat", "folder", bar, size=16)
+        self.btn_folder.clicked.connect(self._open_folder)
+        self.btn_delete = make_button("Eliminar", "warnFlat", "trash", bar, tip="Eliminar la captura", size=16)
+        self.btn_delete.clicked.connect(self._delete)
+        lay.addWidget(self.btn_folder)
+        lay.addWidget(self.btn_delete)
+        lay.addStretch(1)
+        self.btn_fit = make_button("Ajustar", "flat", "fit", bar, tip="Ajustar a la ventana", size=16)
+        self.btn_fit.clicked.connect(self.zoom_fit)
+        self.btn_zoom_out = make_button("", "icon", "minus", bar, tip="Alejar", key="Ctrl + rueda", size=16)
+        self.btn_zoom_out.clicked.connect(lambda: self.zoom_step(1 / 1.25))
+        self.info_label = make_label("", "figure", bar)
+        self.info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.info_label.setFixedWidth(46)
+        self.btn_zoom_in = make_button("", "icon", "plus", bar, tip="Acercar", key="Ctrl + rueda", size=16)
+        self.btn_zoom_in.clicked.connect(lambda: self.zoom_step(1.25))
+        for widget in (self.btn_fit, self.btn_zoom_out, self.info_label, self.btn_zoom_in):
+            if widget is not self.info_label:
+                widget.setFixedHeight(30)
+            lay.addWidget(widget)
+        for btn in (self.btn_folder, self.btn_delete):
+            btn.setFixedHeight(30)
         return bar
 
     def _sync_crop_bar(self) -> None:
         rect = self.canvas.crop_rect()
-        # Oculta mientras se arrastra para no tapar la imagen
-        if self.canvas.tool != "crop" or self.canvas._crop_drag is not None:
-            self._crop_bar.hide()
-            return
-        self.crop_label.setText("Arrastra la zona" if rect is None else f"{rect.width()} × {rect.height()} px")
+        self.crop_label.setText("Arrastra la zona" if rect is None else f"{size_text(rect.width(), rect.height())} px")
         self.btn_crop_apply.setEnabled(rect is not None)
-        self._float_bar(self._crop_bar)
-
-    def _float_bar(self, bar: QFrame) -> None:
-        """Abajo en el centro, encima de la imagen."""
-        bar.adjustSize()
-        bar.move((self.width() - bar.width()) // 2, self.height() - bar.height() - 26)
-        bar.show()
-        bar.raise_()
-
-    def _build_cover_bar(self) -> QFrame:
-        """Barra flotante de Pixelar, Desenfocar y Tapar: qué lado de la zona se oculta."""
-        bar = QFrame(self)
-        bar.setObjectName("editorBar")
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(14, 8, 8, 8)
-        lay.setSpacing(6)
-        lay.addWidget(make_label("Ocultar", "muted", bar))
-        self.cover_group = QButtonGroup(self)
-        for outside, text in ((False, "Lo de dentro"), (True, "Lo de fuera")):
-            btn = self._tool_btn(text, "outside" if outside else "redact", True)
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.clicked.connect(lambda _checked=False, o=outside: self.canvas.set_outside(o))
-            self.cover_group.addButton(btn, int(outside))
-            lay.addWidget(btn)
-        return bar
-
-    def _sync_cover_bar(self) -> None:
-        kind = self.canvas._sel["type"] if self.canvas._sel else self.canvas.tool
-        if kind not in COVER_TYPES:
-            self._cover_bar.hide()
-            return
-        self.cover_group.button(int(self.canvas.outside)).setChecked(True)
-        self._float_bar(self._cover_bar)
 
     def _apply_crop(self) -> None:
         if self.canvas.apply_crop():
@@ -2038,159 +2022,28 @@ class EditorWindow(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        self._sync_crop_bar()
-        self._sync_cover_bar()
-
-    def _build_tools_bar(self) -> QFrame:
-        """Segunda barra: herramientas de dibujo, color y grosor."""
-        bar = QFrame(self)
-        bar.setObjectName("editorBar")
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(8, 6, 8, 6)
-        lay.setSpacing(3)
-
-        self.tool_group = QButtonGroup(self)
-        self.tool_group.setExclusive(True)
-        specs = [
-            ("btn_view", None, "cursor",
-             "Seleccionar (V) · arrastra para mover, tira de los bordes para cambiar el tamaño, "
-             "doble clic para corregir un texto, Supr para eliminar"),
-            ("btn_crop", "crop", "crop", "Recortar (X) · arrastra la zona que quieres conservar"),
-            ("btn_rect", "rect", "rect", "Rectángulo (R) · Mayús: cuadrado"),
-            ("btn_ellipse", "ellipse", "ellipse", "Círculo / elipse (O) · Mayús: círculo perfecto"),
-            ("btn_arrow", "arrow", "arrow", "Flecha (F) · Mayús: recta o en diagonal"),
-            ("btn_line", "line", "line", "Línea recta (I) · Mayús: horizontal, vertical o en diagonal"),
-            ("btn_pen", "pen", "pen", "Lápiz: dibujo a mano alzada (L)"),
-            ("btn_marker", "marker", "marker", "Marcador fluorescente (M) · Mayús: línea recta"),
-            ("btn_step", "step", "step",
-             "Numeración (N) · cada clic pone el número siguiente; "
-             "con Seleccionar, doble clic en un círculo para cambiarlo"),
-            ("btn_text", "text", "text", "Texto (T) · clic donde quieras escribir"),
-            ("btn_bubble", "bubble", "bubble", "Bocadillo (B) · arrastra para dibujarlo y escribe"),
-            ("btn_textbox", "textbox", "textbox", "Caja de texto (C) · arrastra para dibujarla y escribe"),
-            ("btn_spot", "spot", "spot", "Foco (K) · arrastra sobre lo que quieras destacar; el resto se oscurece"),
-            ("btn_pixelate", "pixelate", "pixelate", "Pixelar (P) · arrastra sobre lo que quieras ocultar"),
-            ("btn_blur", "blur", "blur", "Desenfocar (D) · más suave a la vista; para contraseñas usa Tapar"),
-            ("btn_redact", "redact", "redact", "Tapar con color sólido (S) · lo más seguro para contraseñas"),
-            ("btn_eraser", "eraser", "eraser", "Borrador (E) · clic o arrastra sobre lo que quieras quitar"),
-        ]
-        self._tool_buttons: dict[str | None, QPushButton] = {}
-        for i, (attr, tool, icon_name, tip) in enumerate(specs):
-            btn = self._tool_btn("", icon_name, True, tip)
-            btn.setFixedSize(QSize(34, 34))
-            btn.setStyleSheet("padding: 0px;")
-            setattr(self, attr, btn)
-            self.tool_group.addButton(btn, i)
-            btn.clicked.connect(lambda checked=False, t=tool: self._select_tool(t))
-            self._tool_buttons[tool] = btn
-            lay.addWidget(btn)
-        self.btn_view.setChecked(True)
-
-        lay.addSpacing(6)
-        self.btn_undo = self._tool_btn("", "undo", False, "Deshacer (Ctrl+Z)")
-        self.btn_undo.setFixedSize(QSize(34, 34))
-        self.btn_undo.setStyleSheet("padding: 0px;")
-        self.btn_undo.clicked.connect(self.canvas.undo)
-        self.btn_undo.setEnabled(False)
-        lay.addWidget(self.btn_undo)
-        self.btn_redo = self._tool_btn("", "redo", False, "Rehacer (Ctrl+Y)")
-        self.btn_redo.setFixedSize(QSize(34, 34))
-        self.btn_redo.setStyleSheet("padding: 0px;")
-        self.btn_redo.clicked.connect(self.canvas.redo)
-        self.btn_redo.setEnabled(False)
-        lay.addWidget(self.btn_redo)
-        self.btn_frame = self._tool_btn("Fondo", "frame", True, "Fondo, margen, sombra y esquinas redondeadas")
-        self.btn_frame.setChecked(self.canvas.frame is not None)
-        self.btn_frame.clicked.connect(self._choose_frame)
-        lay.addWidget(self.btn_frame)
-        self.btn_picture = self._tool_btn("Imagen", "image", False, "Girar, voltear o poner otra imagen encima")
-        self.btn_picture.clicked.connect(self._show_picture_menu)
-        lay.addWidget(self.btn_picture)
-
-        lay.addStretch(1)
-
-        self.color_group = QButtonGroup(self)
-        self.color_group.setExclusive(True)
-        self._swatch_buttons: list[tuple[str, QPushButton]] = []
-        for color, name in SWATCHES:
-            sw = QPushButton(bar)
-            sw.setCheckable(True)
-            sw.setFixedSize(QSize(22, 22))
-            sw.setCursor(Qt.CursorShape.PointingHandCursor)
-            sw.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # no interrumpe el texto que se escribe
-            sw.setToolTip(name)
-            sw.setStyleSheet(_swatch_qss(color))
-            sw.clicked.connect(lambda checked=False, c=color: self._set_color(c))
-            self.color_group.addButton(sw)
-            self._swatch_buttons.append((color, sw))
-            lay.addWidget(sw)
-        self.btn_custom_color = QPushButton(bar)
-        self.btn_custom_color.setCheckable(True)
-        self.btn_custom_color.setFixedSize(QSize(22, 22))
-        self.btn_custom_color.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_custom_color.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.btn_custom_color.setToolTip("Otro color…")
-        self.btn_custom_color.clicked.connect(self._pick_custom_color)
-        self.color_group.addButton(self.btn_custom_color)
-        lay.addWidget(self.btn_custom_color)
-
-        self.btn_fill = self._tool_btn("", "fill", False, "Relleno de rectángulos y círculos. "
-                                       "Para ocultar datos usa Pixelar o Tapar: lo de debajo de un relleno se conserva")
-        self.btn_fill.setFixedSize(QSize(34, 34))
-        self.btn_fill.setStyleSheet("padding: 0px;")
-        self.btn_fill.clicked.connect(self._show_fill_menu)
-        lay.addWidget(self.btn_fill)
-        lay.addSpacing(4)
-        self.size_combo = QComboBox(bar)
-        for label, mul in SIZES:
-            self.size_combo.addItem(label, mul)
-        self.size_combo.setToolTip("Grosor de las líneas y tamaño del texto")
-        self.size_combo.setFixedWidth(100)
-        self.size_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.size_combo.currentIndexChanged.connect(
-            lambda i: self.canvas.set_style(wmul=float(self.size_combo.itemData(i)))
-        )
-        lay.addWidget(self.size_combo)
-
-        self._sync_style()
-        return bar
+        self._fit_bar()
 
     def _sync_style(self) -> None:
-        """Muestra el color y el grosor de la selección o de la herramienta."""
-        self._sync_color_buttons()
-        if hasattr(self, "_cover_bar"):  # aún no existe al montar la ventana
-            self._sync_cover_bar()
-        cur = min(range(len(SIZES)), key=lambda i: abs(SIZES[i][1] - self.canvas.wmul))
-        self.size_combo.blockSignals(True)
-        self.size_combo.setCurrentIndex(cur)
-        self.size_combo.blockSignals(False)
-        self.btn_fill.setIcon(icons.icon("fill", "#8FA6FF" if self.canvas.fill else "#C7D1E6", 18))
-
-    def _sync_color_buttons(self) -> None:
-        current = QColor(self.canvas.color).name().lower()
-        for color, sw in self._swatch_buttons:
-            if QColor(color).name().lower() == current:
-                sw.setChecked(True)
-                self._style_custom_button(None)
-                return
-        self._style_custom_button(current)
-        self.btn_custom_color.setChecked(True)
-
-    def _style_custom_button(self, color: str | None) -> None:
-        if color:
-            self.btn_custom_color.setIcon(QPixmap())
-            self.btn_custom_color.setStyleSheet(_swatch_qss(color, "#8EA2E8"))
-        else:
-            self.btn_custom_color.setIcon(icons.icon("palette", "#C7D1E6", 16))
-            self.btn_custom_color.setIconSize(QSize(16, 16))
-            self.btn_custom_color.setStyleSheet(
-                "QPushButton { background-color: transparent; border: 2px dashed #4A5578; border-radius: 11px; }"
-                "QPushButton:hover { border-color: #8EA2E8; }"
-            )
+        """Muestra las opciones, el color y el grosor de la selección o de la herramienta."""
+        canvas, options = self.canvas, self.options
+        active = canvas._active
+        if active is not None and self._panel:
+            self._panel = ""
+            self.rail.mark(canvas.tool)
+        kind = active["type"] if active else canvas.tool or self._panel or None
+        options.show_for(kind, canvas._sel is not None)
+        options.mark_color(canvas.color, canvas.fill)
+        options.mark_size(canvas.wmul)
+        options.mark_cover(canvas.outside)
+        if canvas.frame:
+            self._frame_style = dict(canvas.frame)
+        options.mark_frame(self._frame_style)
+        self._fit_bar()
 
     def _set_color(self, color: str) -> None:
         self.canvas.set_style(color=color)
-        self._sync_color_buttons()
+        self._sync_style()
         if self.canvas.tool is None and self.canvas._active is None:
             # Elegir un color sin herramienta activa: se pasa al rectángulo
             self._select_tool("rect")
@@ -2201,15 +2054,16 @@ class EditorWindow(QWidget):
         if col.isValid():
             self._set_color(col.name())
         else:
-            self._sync_color_buttons()
+            self._sync_style()
         if editing and self.canvas._editor is not None:
             self.canvas._editor.setFocus()
 
     def _select_tool(self, tool: str | None) -> None:
-        btn = self._tool_buttons.get(tool)
-        if btn is not None:
-            btn.setChecked(True)
-        self.canvas.set_tool(tool)
+        self._panel = tool if tool in PANELS else ""
+        self.rail.mark(tool)
+        self.canvas.set_tool(None if self._panel else tool)
+        if tool == "frame" and self.canvas.frame is None:
+            self.canvas.set_frame(self._frame_style)  # se ve ya puesto; con Ctrl+Z se quita
         if tool == "crop" and self.canvas.crop_ratio:
             self.canvas.set_crop_ratio(self.canvas.crop_ratio)  # propone ya una zona
         self._sync_style()  # algunas herramientas tienen su propio color
@@ -2225,37 +2079,34 @@ class EditorWindow(QWidget):
         canvas.select(canvas._select_target(*canvas._to_image(pos)))
         if canvas._sel is None:
             return
-        menu = QMenu(self)
+        menu = make_menu(self)
         menu.addAction("Duplicar\tCtrl+D", canvas.duplicate_selected)
         menu.addSeparator()
-        for where, name in (("front", "Traer al frente\tCtrl+Mayús+RePág"), ("up", "Subir\tCtrl+RePág"),
-                            ("down", "Bajar\tCtrl+AvPág"), ("back", "Enviar al fondo\tCtrl+Mayús+AvPág")):
-            menu.addAction(name, lambda w=where: canvas.reorder_selected(w))
+        self._add_order(menu)
         menu.addSeparator()
         menu.addAction("Eliminar\tSupr", canvas.delete_selected)
         menu.exec(event.globalPos())
         menu.deleteLater()
 
-    # --- relleno, girar e imágenes encima -----------------------------------------
-    def _show_fill_menu(self) -> None:
-        menu = QMenu(self)
-        current = self.canvas.fill
-        known = [value for value, _name in FILLS]
-        for value, name in FILLS:
-            act = menu.addAction(name, lambda v=value: self._set_fill(v))
-            act.setCheckable(True)
-            act.setChecked(value == current)
-        act = menu.addAction("Otro color…", self._pick_fill)
-        act.setCheckable(True)
-        act.setChecked(current not in known)
-        menu.exec(self.btn_fill.mapToGlobal(self.btn_fill.rect().bottomLeft()))
+    def _show_order_menu(self) -> None:
+        menu = make_menu(self)
+        self._add_order(menu)
+        menu.exec(self.options.order.mapToGlobal(self.options.order.rect().bottomLeft()))
         menu.deleteLater()
 
+    def _add_order(self, menu) -> None:
+        for where, name in (("front", "Traer al frente\tCtrl+Mayús+RePág"), ("up", "Subir\tCtrl+RePág"),
+                            ("down", "Bajar\tCtrl+AvPág"), ("back", "Enviar al fondo\tCtrl+Mayús+AvPág")):
+            menu.addAction(name, lambda w=where: self.canvas.reorder_selected(w))
+
+    # --- relleno, girar e imágenes encima -----------------------------------------
     def _pick_fill(self) -> None:
         current = self.canvas.fill
         col = QColorDialog.getColor(QColor(current if current.startswith("#") else self.canvas.color), self, "Color del relleno")
         if col.isValid():
             self._set_fill(col.name())
+        else:
+            self._sync_style()
 
     def _set_fill(self, fill: str) -> None:
         self.canvas.set_fill(fill)
@@ -2264,19 +2115,9 @@ class EditorWindow(QWidget):
             self._select_tool("rect")  # como al elegir un color: ya se puede dibujar
         self._sync_style()
 
-    def _show_picture_menu(self) -> None:
-        menu = QMenu(self)
-        for how, name, icon_name in (("right", "Girar a la derecha\tCtrl+R", "redo"), ("left", "Girar a la izquierda\tCtrl+Mayús+R", "undo"),
-                                     ("horizontal", "Voltear en horizontal\tCtrl+H", "flip"), ("vertical", "Voltear en vertical", "flip_v")):
-            menu.addAction(icons.icon(icon_name, "#DCE3F5", 16), name, lambda h=how: self._turn(h))
-        menu.addSeparator()
-        menu.addAction(icons.icon("folder", "#DCE3F5", 16), "Poner otra imagen encima…", self._insert_picture)
-        menu.addAction(icons.icon("copy", "#DCE3F5", 16), "Pegar imagen\tCtrl+V", self._paste_picture)
-        menu.exec(self.btn_picture.mapToGlobal(self.btn_picture.rect().bottomLeft()))
-        menu.deleteLater()
-
     def _turn(self, how: str) -> None:
-        self._select_tool(None)
+        if self._panel != "picture":
+            self._select_tool(None)
         self.canvas.turn(how)
 
     def _add_picture(self, picture: QImage | None, center: QPointF | None = None, missing: str = "") -> None:
@@ -2323,7 +2164,8 @@ class EditorWindow(QWidget):
         vp = self.scroll.viewport().size()
         total, margin = self._out_size(), framing.margin(self.canvas.image.size(), self.canvas.frame)
         iw, ih = max(1, total.width()), max(1, total.height())
-        fit = min(vp.width() / iw, vp.height() / ih)
+        edge = min(CANVAS_EDGE, vp.width() // 8, vp.height() // 8)
+        fit = min((vp.width() - 2 * edge) / iw, (vp.height() - 2 * edge) / ih)
         self.fit_scale = max(0.02, min(2.0, fit))
         if self.fit_mode:
             scale = self.fit_scale
@@ -2335,9 +2177,9 @@ class EditorWindow(QWidget):
             oy = (vp.height() - ih * scale) / 2.0
             self.canvas.set_view(scale, QPointF(ox + margin * scale, oy + margin * scale))
         else:
-            cw, ch = max(1, int(math.ceil(iw * scale))), max(1, int(math.ceil(ih * scale)))
+            cw, ch = int(math.ceil(iw * scale)) + 2 * edge, int(math.ceil(ih * scale)) + 2 * edge
             self.canvas.setFixedSize(cw, ch)
-            self.canvas.set_view(scale, QPointF(margin * scale, margin * scale))
+            self.canvas.set_view(scale, QPointF(edge + margin * scale, edge + margin * scale))
         self._update_info()
 
     def zoom_step(self, factor: float) -> None:
@@ -2369,19 +2211,22 @@ class EditorWindow(QWidget):
 
     def _update_info(self) -> None:
         scale = self.fit_scale if self.fit_mode else self.fit_scale * self.zoom_factor
-        self.info_label.setText(f"{self._out_size().width()} × {self._out_size().height()}  ·  {int(round(scale * 100))} %")
+        size = self._out_size()
+        self.size_label.setText(f"{size_text(size.width(), size.height())} px")
+        self.info_label.setText(f"{round(scale * 100)} %")
 
     def _canvas_changed(self) -> None:
         self._dirty = True
         self.btn_undo.setEnabled(self.canvas.can_undo())
         self.btn_redo.setEnabled(self.canvas.can_redo())
-        self._sync_cover_bar()
+        self._sync_style()
 
     # --- acciones ---------------------------------------------------------------
     def _show_flash(self, text: str, ms: int = 1800) -> None:
         self._flash.setText(text)
         self._flash.adjustSize()
-        self._flash.move((self.width() - self._flash.width()) // 2, self.height() - self._flash.height() - 26)
+        area = self.scroll.geometry()
+        self._flash.move(area.center().x() - self._flash.width() // 2, area.bottom() - self._flash.height() - 18)
         self._flash.show()
         self._flash.raise_()
         self._flash_timer.start(ms)
@@ -2393,22 +2238,30 @@ class EditorWindow(QWidget):
             self._apply_crop()
         return framing.apply(render_flat(self.canvas.image, self.canvas.annotations), self.canvas.frame)
 
-    def _choose_frame(self) -> None:
-        self.canvas.finish_text()
-        if self.canvas.crop_sel is not None:
-            self._apply_crop()
-        dialog = FrameDialog(render_flat(self.canvas.image, self.canvas.annotations), self.canvas.frame, self)
-        if dialog.exec():
-            self.set_frame(dialog.frame_style())
-        self.btn_frame.setChecked(self.canvas.frame is not None)
-        dialog.deleteLater()
-
+    # --- fondo ----------------------------------------------------------------------
     def set_frame(self, frame: dict | None) -> None:
-        self.canvas.frame = frame
-        self.btn_frame.setChecked(frame is not None)
-        self._dirty = True
-        self.zoom_fit()
-        self.canvas.update()
+        self.canvas.set_frame(frame)
+
+    def _change_frame(self, **changes) -> None:
+        """Cambia el fondo y lo enseña al momento. Un arrastre entero se deshace de una vez."""
+        self._frame_style.update(changes)
+        _last_frame.update(self._frame_style)
+        sliding = any(slider.isSliderDown() for slider in self.options.sliders.values())
+        self.canvas.set_frame(self._frame_style, step=not (sliding and self._sliding))
+        self._sliding = sliding
+        self.options.mark_frame(self._frame_style)
+
+    def _pick_tone(self) -> None:
+        current = self._frame_style["background"]
+        color = QColorDialog.getColor(QColor(current if current.startswith("#") else "#FFCF24"), self, "Color del fondo")
+        if color.isValid():
+            self._change_frame(background=color.name())
+        else:
+            self._sync_style()
+
+    def _remove_frame(self) -> None:
+        self.canvas.set_frame(None)
+        self._select_tool(None)
 
     # --- leer texto y ocultar datos ------------------------------------------------
     def _run_reader(self, work, on_done) -> None:
@@ -2459,7 +2312,7 @@ class EditorWindow(QWidget):
         types, words, style = sensitive.enabled(s.hide_skip), list(s.hide_words), s.hide_style
         if not types and not words:
             dialogs.show_info(self, "Nada que ocultar",
-                              "No hay ningún tipo de dato elegido.\n\nActívalos en Ajustes → Ocultar datos sensibles.")
+                              "No hay ningún tipo de dato elegido.\n\nActívalos en Ajustes → Datos sensibles.")
             return
 
         def done(matches: list) -> None:
@@ -2473,10 +2326,11 @@ class EditorWindow(QWidget):
         self._run_reader(lambda image: sensitive.find(image, types, words), done)
 
     def _show_export_menu(self) -> None:
-        menu = QMenu(self)
+        menu = make_menu(self)
         for ext, name in IMAGE_FORMATS.items():
-            menu.addAction(f"{name} (*{ext})", lambda e=ext: self.export_requested.emit(self._flat(), e))
+            menu.addAction(menu_icon("export"), f"{name} (*{ext})", lambda e=ext: self.export_requested.emit(self._flat(), e))
         menu.exec(self.btn_export.mapToGlobal(self.btn_export.rect().bottomLeft()))
+        menu.deleteLater()
 
     def _print(self) -> None:
         self.print_requested.emit(self._flat())
@@ -2561,10 +2415,7 @@ class EditorWindow(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        try:
-            winapi.set_dark_titlebar(int(self.winId()))
-        except Exception:
-            pass
+        theme.titlebar(self)
         self._apply_view()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802

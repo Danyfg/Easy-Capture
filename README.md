@@ -1,77 +1,198 @@
+<div align="center">
+
+<img src="assets/icon.png" width="112" alt="">
+
 # Easy Capture
 
-**Capturas de pantalla simples y páginas web completas en Windows.**
+**Captura, explica y comparte lo que ves en tu pantalla.**<br>
+Regiones, ventanas, páginas web enteras y vídeo, con un editor completo. Para Windows, sin cuentas y sin internet.
 
-Easy Capture es una aplicación de escritorio para Windows que hace fácil capturar pantalla, región o ventana activa… y, cuando estás en el navegador, captura **la página completa** (todo el documento, no solo lo que se ve en la ventana), estés donde estés del scroll.
+[Qué hace](#qué-hace) · [Tutoriales](#aprende-dentro-de-la-aplicación) · [Atajos](#atajos) · [Instalar](#instalar) · [Todas las funciones](#todas-las-funciones)
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/imagenes/principal-oscuro.png">
+  <img src="docs/imagenes/principal-claro.png" alt="Ventana principal: las formas de capturar a la izquierda y las capturas recientes a la derecha">
+</picture>
 
-## Características
+</div>
 
-- **Pantalla con scroll** (`Ctrl+Alt+F`): páginas web enteras y también documentos de otras aplicaciones (PDF, Word, editores de texto…). Detecta el navegador en primer plano y une las capturas automáticamente. Funciona con Chrome, Edge, Brave, Opera y Vivaldi. En Firefox busca el documento visible mediante la accesibilidad de Windows.
-- **Pantalla completa** (`Ctrl+Alt+P`): todos los monitores o solo el monitor donde está el cursor (configurable).
+## Qué hace
+
+### Captura justo lo que quieres
+
+Arrastra un rectángulo o haz clic en la ventana resaltada. Las cintas métricas te dicen cuánto mide y, antes de guardar, puedes retocar los bordes. También hay forma libre, pantalla completa, ventana activa y retardo.
+
+<img src="docs/imagenes/region.png" alt="Selección de una región, con cintas métricas y los botones Copiar, Guardar, Editar y Cancelar">
+
+### Páginas enteras, de arriba abajo
+
+Deja delante una web, un PDF o un documento de Word y pulsa <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F</kbd>. Easy Capture baja solo y une los trozos en una única imagen.
+
+<img src="docs/imagenes/scroll.png" alt="A la izquierda, una web en el navegador; a la derecha, la misma página capturada entera">
+
+### Explica con flechas, números y textos
+
+El editor tiene flechas, marcos, numeración, foco, bocadillos, recorte y mucho más. Lo que añades se puede seguir cambiando otro día, incluso después de guardar.
+
+<img src="docs/imagenes/editor.png" alt="Editor con una captura señalada con un marco, una flecha, un texto y dos números">
+
+### Oculta los datos personales con un clic
+
+Busca correos, teléfonos, tarjetas, contraseñas, nombres y direcciones, y los tapa. Todo se analiza en tu equipo. Puede hacerlo en cada captura, antes de guardarla: enciende **Ocultar datos** en la ventana principal. La detección puede fallar, así que revisa siempre la imagen.
+
+<img src="docs/imagenes/ocultar.png" alt="Editor con los datos personales de una ficha tapados en negro">
+
+### Y además
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/imagenes/aviso.png" alt="Aviso en la esquina con los botones Copiar, Editar, Fijar y Abrir carpeta"><br>
+<b>Lista al momento.</b> Ya está copiada, y el aviso permite editarla o dejarla fija encima de las demás ventanas.
+</td>
+<td width="50%" valign="top">
+<img src="docs/imagenes/color.png" alt="Lupa del cuentagotas con el color HEX y RGB"><br>
+<b>Cuentagotas.</b> Copia el color de cualquier punto de la pantalla, en HEX o RGB.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/imagenes/unir.png" alt="Tres capturas elegidas para unirlas, numeradas"><br>
+<b>Unir capturas.</b> Elígelas en orden y júntalas en columna o en fila.
+</td>
+<td valign="top">
+<img src="docs/imagenes/fondo.png" alt="Captura de código con fondo degradado, esquinas redondeadas y sombra"><br>
+<b>Fondos.</b> Color, degradado, margen, esquinas y sombra para tus presentaciones.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/imagenes/texto.png" alt="Ventana con el texto leído de una captura"><br>
+<b>Copiar el texto</b> de una imagen, con el lector de Windows.
+</td>
+<td valign="top">
+<img src="docs/imagenes/qr.png" alt="Ventana con el contenido de un código QR y el sitio al que lleva"><br>
+<b>Leer códigos QR</b> y ver a dónde llevan antes de abrirlos.
+</td>
+</tr>
+</table>
+
+También **graba vídeo** en MP4 con el sonido del equipo y el micrófono, lo convierte en GIF, y **exporta o imprime** las capturas en PDF, JPG, WebP o PNG.
+
+## Aprende dentro de la aplicación
+
+El botón **Tutoriales**, abajo en la ventana principal (o <kbd>F1</kbd>), explica cada función paso a paso. Un escritorio en miniatura enseña lo que hace cada paso, y muchas lecciones tienen un botón para probarlo en el momento, incluida una imagen inventada para practicar con el editor.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/imagenes/tutoriales-oscuro.png">
+  <img src="docs/imagenes/tutoriales-claro.png" alt="Tutorial del editor, con los pasos numerados y la lista de temas">
+</picture>
+
+## Atajos
+
+Funcionan desde cualquier programa y se cambian en **Ajustes → Atajos** (deben incluir Ctrl, Alt o Win). Si otra aplicación ya usa una combinación, Easy Capture lo avisa.
+
+| Acción | Atajo |
+| --- | --- |
+| Capturar región | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>R</kbd> |
+| Capturar forma libre | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>L</kbd> |
+| Capturar pantalla completa | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>P</kbd> |
+| Capturar ventana activa | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>W</kbd> |
+| Pantalla con scroll | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F</kbd> |
+| Grabar vídeo / detener | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>V</kbd> |
+| Cuentagotas | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>C</kbd> |
+
+Los del editor están en **Tutoriales → Atajos**.
+
+## Instalar
+
+Necesitas Windows 10 u 11 de 64 bits. Easy Capture es un único archivo, `EasyCapture.exe`, que no se instala: ábrelo y listo. Se crea con [Compilar el ejecutable](#compilar-el-ejecutable); también se puede [ejecutar desde el código](#ejecutar-desde-el-código).
+
+1. Abre `EasyCapture.exe`. Al cerrar la ventana sigue en la bandeja del sistema, junto al reloj.
+2. Pulsa <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>R</kbd> y arrastra sobre lo que quieras capturar.
+3. Pégalo con <kbd>Ctrl</kbd> + <kbd>V</kbd>, o ábrelo en el editor desde el aviso.
+
+> **Privacidad.** Todo ocurre en tu equipo. La única comunicación de red es local (`127.0.0.1`), entre Easy Capture y el navegador en modo captura.
+
+## Todas las funciones
+
+<details>
+<summary><b>Formas de capturar</b></summary>
+
 - **Región** (`Ctrl+Alt+R`): arrastra para elegir el área, o haz clic en la ventana o el panel resaltado bajo el ratón (la rueda pasa del panel a su ventana y a la pantalla entera). Una lupa ayuda a afinar. Antes de aceptar puedes moverla o cambiar su tamaño con el ratón o con las flechas (`Mayús`: tamaño; `Ctrl`: de 10 en 10) y elegir **Copiar** (`Ctrl+C`, sin guardar archivo), **Guardar** (`Intro`) o **Editar** (`Ctrl+E`). `R` recupera la zona de la vez anterior y `Esc` cancela. La lupa y este paso se desactivan en Ajustes.
-- **Puntero del ratón**: en **Ajustes** se elige si sale en las capturas (desactivado de serie). No se aplica a la pantalla con scroll, donde nunca sale, ni a los vídeos, donde sale siempre.
 - **Forma libre** (`Ctrl+Alt+L`): dibuja a mano el contorno de lo que quieras capturar; lo de fuera queda transparente. También se llega desde **Región**, con los botones de arriba o la barra espaciadora.
-- **Grabar vídeo** (`Ctrl+Alt+V` para empezar y para detener): pantalla completa o una región, en MP4. El sonido del equipo y el micrófono se activan por separado; con los dos apagados se graba sin audio. Incluye pausa, y los controles no salen en el vídeo.
-- **Copiar el texto de una captura** (OCR): botón **Copiar texto** del editor o clic derecho en una captura reciente. Usa el lector de Windows, sin internet.
-- **Leer códigos QR**: botón del código QR en el editor o clic derecho en una captura reciente. Enseña el contenido y a qué sitio lleva, y permite copiarlo o abrir el enlace. Nunca lo abre solo.
-- **Cuentagotas** (`Ctrl+Alt+C`, o el botón de la ventana principal): una lupa muestra el color HEX y RGB de cualquier píxel de la pantalla. Un clic copia el HEX; el aviso permite copiar también el RGB. Las flechas mueven un píxel (con `Mayús`, diez).
-- **Ocultar datos sensibles**: el botón **Ocultar datos** del editor busca correos, teléfonos, tarjetas, cuentas, documentos de identidad, contraseñas, nombres, direcciones y fechas de nacimiento, y los tapa. Unos se reconocen por su formato y otros por la etiqueta que llevan al lado o encima («Nombre», «Contraseña»…). En **Ajustes** se elige qué tipos se ocultan, palabras propias, si se tapan o se pixelan, y si se hace también automáticamente al capturar (desactivado de serie). La detección puede fallar: revisa siempre la imagen.
-- **Abrir cualquier imagen**: **Abrir imagen…** en la ventana principal o en la bandeja, o arrastrando el archivo a la ventana. También **Editar la imagen copiada**, en la bandeja. Se trabaja sobre una copia en la carpeta de capturas: el original no cambia.
-- **Girar, voltear y poner imágenes encima**: botón **Imagen** del editor. `Ctrl+R` gira a la derecha (`Ctrl+Mayús+R`, a la izquierda), `Ctrl+H` voltea y `Ctrl+V` pega la imagen copiada; también se puede arrastrar un archivo. Las anotaciones acompañan a la imagen y los textos no se tumban.
-- **Unir capturas**: **Unir capturas…** en la ventana principal, o clic derecho en una captura reciente → **Unir con otras…**. Haz clic en ellas en el orden que quieras; se colocan en columna o en fila, con separación y fondo a elegir. También admite otros archivos de imagen.
-- **Fijar en pantalla**: el botón **Fijar** del aviso, la chincheta del editor o el clic derecho dejan la captura flotando encima de las demás ventanas. Se arrastra para moverla; la rueda cambia el tamaño y `Ctrl`+rueda la transparencia; `Esc` la quita. Se esconden solas al capturar una ventana o una pantalla con scroll.
-- **Fondo y sombra**: el botón **Fondo** del editor añade un fondo liso, degradado o transparente, margen, sombra y esquinas redondeadas.
-- **Seguir editando después de guardar**: al volver a abrir una captura editada, las anotaciones y el fondo se pueden cambiar o quitar. Lo pixelado, lo desenfocado, lo tapado y lo recortado es definitivo al cerrar el editor: no se conserva lo que había debajo.
-- **Exportar e imprimir**: clic derecho en una captura reciente (o los botones del editor) para guardarla en PDF, JPG, WebP o PNG, o imprimirla. Las capturas largas se reparten en páginas A4. Los vídeos se exportan a MP4 o a GIF animado (12,5 imágenes/s, 960 px de ancho como máximo, sin sonido).
-- **Pantallas HDR**: las capturas salen con los colores normales, sin quemarse. No se aplica a la pantalla con scroll, a los vídeos ni a los monitores girados.
+- **Pantalla completa** (`Ctrl+Alt+P`): todos los monitores o solo el monitor donde está el cursor (configurable).
 - **Ventana activa** (`Ctrl+Alt+W`): la ventana que tengas en primer plano, sin sombras.
+- **Pantalla con scroll** (`Ctrl+Alt+F`): páginas web enteras y también documentos de otras aplicaciones (PDF, Word, editores de texto…). Detecta el navegador en primer plano y une las capturas automáticamente. Funciona con Chrome, Edge, Brave, Opera y Vivaldi. En Firefox busca el documento visible mediante la accesibilidad de Windows.
 - **Retardo** de 0, 1, 3, 5 o 10 segundos.
-- **Copiar al portapapeles** automáticamente, **sonido** de obturador y **aviso flotante** con acciones (Copiar · Abrir · Fijar · Carpeta). El aviso no roba el foco.
-- **Editor integrado**: seleccionar (`V`: mover, cambiar tamaño, color y grosor, corregir textos con doble clic, eliminar con `Supr`, duplicar con `Ctrl+D` y cambiar el orden con `Ctrl+RePág`/`Ctrl+AvPág` o con el clic derecho), pixelar (`P`), desenfocar (`D`), tapar con color sólido (`S`; en los tres se puede ocultar lo de dentro o lo de fuera de la zona), rehacer (`Ctrl+Y`), recortar (`X`: arrastra la zona, ajusta los bordes y confirma con `Intro`; proporción libre, 1:1, 4:3, 3:2, 16:9 o 9:16), rectángulo (`R`), círculo/elipse (`O`), flecha (`F`), línea recta (`I`), foco (`K`: destaca una zona y oscurece el resto), lápiz (`L`), marcador fluorescente (`M`; `Mayús` lo hace recto), borrador de anotaciones (`E`), numeración (`N`: cada clic pone el círculo siguiente, 1, 2, 3…; al quitar uno, los demás se renumeran; doble clic con Seleccionar cambia el número), texto (`T`), bocadillo (`B`) y caja de texto (`C`); paleta de colores con color personalizado, relleno de rectángulos y círculos, y grosor (fino, medio, grueso; también ajusta el tamaño del texto). `Mayús` dibuja cuadrados y círculos perfectos, y líneas y flechas rectas o en diagonal. El relleno no sirve para ocultar datos, porque lo de debajo se conserva para poder quitarlo: usa Pixelar o Tapar, y para contraseñas siempre Tapar; `Esc` o un clic fuera terminan de escribir un texto. Además: exportar (PDF, JPG, WebP o PNG), imprimir (`Ctrl+P`), deshacer, zoom/ajustar, copiar, guardar (con las anotaciones incrustadas en el PNG, aunque Easy Capture podrá seguir cambiándolas), abrir carpeta y enviar a la papelera de reciclaje.
-- **Bandeja del sistema**: se cierra a la bandeja y sigue lista para capturar. Clic en el icono muestra/oculta la ventana; el menú contextual permite capturar, abrir el modo captura, abrir la carpeta o salir.
-- **Instancia única**: si vuelves a abrir Easy Capture, la instancia existente se muestra en lugar de duplicarse.
-- **Ajustes** persistentes: carpeta de destino, portapapeles, sonido, monitores, puntero, lupa, retardo, atajos globales, notificación, inicio con Windows.
-- **Capturas recientes** en la ventana principal (abrir, editar, copiar, revelar en carpeta, eliminar).
+- **Puntero del ratón**: en **Ajustes** se elige si sale en las capturas (desactivado de serie). No se aplica a la pantalla con scroll, donde nunca sale, ni a los vídeos, donde sale siempre.
+- **Pantallas HDR**: las capturas salen con los colores normales, sin quemarse. No se aplica a la pantalla con scroll, a los vídeos ni a los monitores girados.
+- **Cuentagotas** (`Ctrl+Alt+C`, o el botón de la ventana principal): una lupa muestra el color HEX y RGB de cualquier píxel de la pantalla. Un clic copia el HEX; el aviso permite copiar también el RGB. Las flechas mueven un píxel (con `Mayús`, diez).
 
----
-
-## Uso rápido
-
-1. Ejecuta `EasyCapture.exe` (o `dist\EasyCapture.exe` si lo compilas tú).
-2. Desde la ventana principal, la bandeja del sistema o los atajos globales, captura lo que necesites.
-3. En el aviso de la captura puedes **Copiar**, **Abrir** (editor), **Fijar** o abrir su **Carpeta**.
-
-### Capturar una página web completa
+#### Capturar una página web completa
 
 1. Deja la página delante, con toda la ventana visible. Es preferible maximizarla.
-2. Pulsa **Pantalla con scroll**, a la derecha de **Ventana activa**. Tienes al menos 3 segundos para dejar la web en primer plano. Si prefieres usar el teclado desde tu navegador habitual, pulsa y suelta `Ctrl+Alt+F`.
+2. Pulsa **Pantalla con scroll**. Tienes al menos 3 segundos para dejar la web en primer plano. Si prefieres usar el teclado desde tu navegador habitual, pulsa y suelta `Ctrl+Alt+F`.
 3. Espera sin mover el ratón ni cambiar de ventana. Easy Capture mueve el puntero al centro, sube al inicio, baja por la página y une los fragmentos. Al terminar intenta recuperar la posición anterior. Si cambias de ventana o mueves el ratón, la captura se cancela y la página puede quedar desplazada.
 
-### Capturar un documento entero (PDF, Word y otras aplicaciones)
+#### Capturar un documento entero (PDF, Word y otras aplicaciones)
 
 Funciona igual: deja el documento delante y pulsa **Pantalla con scroll** o `Ctrl+Alt+F`. Easy Capture gira un poco la rueda para averiguar qué parte de la ventana se desplaza y captura solo esa parte, sin menús ni barras. Si la ventana tiene varios paneles, deja el ratón sobre el que quieras. El límite es de 30000 px de alto (unas 25 páginas al 100 %); para documentos más largos sale solo el principio. Si no hay nada que desplazar, se captura la ventana.
 
 Las páginas web de más de 16000 px de alto se limitan a esa altura (se avisa en el resultado).
 
----
+</details>
 
-## Atajos por defecto
+<details>
+<summary><b>Vídeo</b></summary>
 
-| Acción | Atajo |
-| --- | --- |
-| Pantalla con scroll | `Ctrl+Alt+F` |
-| Capturar pantalla completa | `Ctrl+Alt+P` |
-| Capturar región | `Ctrl+Alt+R` |
-| Capturar ventana activa | `Ctrl+Alt+W` |
-| Capturar forma libre | `Ctrl+Alt+L` |
-| Grabar vídeo / detener | `Ctrl+Alt+V` |
-| Cuentagotas | `Ctrl+Alt+C` |
+- **Grabar vídeo** (`Ctrl+Alt+V` para empezar y para detener): pantalla completa o una región, en MP4. El sonido del equipo y el micrófono se activan por separado; con los dos apagados se graba sin audio. Incluye pausa, y los controles no salen en el vídeo.
 
-Todos son configurables en **Ajustes → Atajos de teclado globales** (deben incluir Ctrl, Alt o Win). Si otra aplicación ya usa una combinación, Easy Capture lo avisa.
+</details>
 
-En el editor: `Ctrl+Z` deshacer, `Ctrl+S` guardar, `Ctrl+C` copiar, `Esc` cancelar el trazo en curso / cerrar.
+<details>
+<summary><b>Editor</b></summary>
+
+- **Editor integrado**: seleccionar (`V`: mover, cambiar tamaño, color y grosor, corregir textos con doble clic, eliminar con `Supr`, duplicar con `Ctrl+D` y cambiar el orden con `Ctrl+RePág`/`Ctrl+AvPág` o con el clic derecho), pixelar (`P`), desenfocar (`D`), tapar con color sólido (`S`; en los tres se puede ocultar lo de dentro o lo de fuera de la zona), rehacer (`Ctrl+Y`), recortar (`X`: arrastra la zona, ajusta los bordes y confirma con `Intro`; proporción libre, 1:1, 4:3, 3:2, 16:9 o 9:16), rectángulo (`R`), círculo/elipse (`O`), flecha (`F`), línea recta (`I`), foco (`K`: destaca una zona y oscurece el resto), lápiz (`L`), marcador fluorescente (`M`; `Mayús` lo hace recto), borrador de anotaciones (`E`), numeración (`N`: cada clic pone el círculo siguiente, 1, 2, 3…; al quitar uno, los demás se renumeran; doble clic con Seleccionar cambia el número), texto (`T`), bocadillo (`B`) y caja de texto (`C`); paleta de colores con color personalizado, relleno de rectángulos y círculos, y grosor (fino, medio, grueso; también ajusta el tamaño del texto). `Mayús` dibuja cuadrados y círculos perfectos, y líneas y flechas rectas o en diagonal. El relleno no sirve para ocultar datos, porque lo de debajo se conserva para poder quitarlo: usa Pixelar o Tapar, y para contraseñas siempre Tapar; `Esc` o un clic fuera terminan de escribir un texto. Además: exportar (PDF, JPG, WebP o PNG), imprimir (`Ctrl+P`), deshacer, zoom/ajustar, copiar, guardar (con las anotaciones incrustadas en el PNG, aunque Easy Capture podrá seguir cambiándolas), abrir carpeta y enviar a la papelera de reciclaje.
+- **Abrir cualquier imagen**: **Abrir imagen…** en la ventana principal o en la bandeja, o arrastrando el archivo a la ventana. También **Editar la imagen copiada**, en la bandeja. Se trabaja sobre una copia en la carpeta de capturas: el original no cambia.
+- **Girar, voltear y poner imágenes encima**: botón **Imagen** del editor. `Ctrl+R` gira a la derecha (`Ctrl+Mayús+R`, a la izquierda), `Ctrl+H` voltea y `Ctrl+V` pega la imagen copiada; también se puede arrastrar un archivo. Las anotaciones acompañan a la imagen y los textos no se tumban.
+- **Fondo y sombra**: el botón **Fondo** del editor añade un fondo liso, degradado o transparente, margen, sombra y esquinas redondeadas.
+- **Seguir editando después de guardar**: al volver a abrir una captura editada, las anotaciones y el fondo se pueden cambiar o quitar. Lo pixelado, lo desenfocado, lo tapado y lo recortado es definitivo al cerrar el editor: no se conserva lo que había debajo.
+
+</details>
+
+<details>
+<summary><b>Datos personales, texto y códigos QR</b></summary>
+
+- **Ocultar datos sensibles**: el botón **Ocultar datos** del editor busca correos, teléfonos, tarjetas, cuentas, documentos de identidad, contraseñas, nombres, direcciones y fechas de nacimiento, y los tapa. Unos se reconocen por su formato y otros por la etiqueta que llevan al lado o encima («Nombre», «Contraseña»…). En **Ajustes** se elige qué tipos se ocultan, palabras propias, si se tapan o se pixelan, y si se hace también automáticamente al capturar (desactivado de serie; se enciende con el interruptor **Ocultar datos**, abajo en la ventana principal). La detección puede fallar: revisa siempre la imagen.
+- **Copiar el texto de una captura** (OCR): botón **Copiar texto** del editor o clic derecho en una captura reciente. Usa el lector de Windows, sin internet.
+- **Leer códigos QR**: botón del código QR en el editor o clic derecho en una captura reciente. Enseña el contenido y a qué sitio lleva, y permite copiarlo o abrir el enlace. Nunca lo abre solo.
+
+<img src="docs/imagenes/ajustes.png" alt="Ajustes de los datos sensibles: qué tipos se tapan y cómo">
+
+</details>
+
+<details>
+<summary><b>Después de capturar</b></summary>
+
+- **Copiar al portapapeles** automáticamente, **sonido** de obturador y **aviso flotante** con acciones (Copiar · Editar · Fijar · Abrir carpeta). El aviso no roba el foco.
+- **Capturas recientes** en la ventana principal (abrir, editar, copiar, revelar en carpeta, eliminar).
+- **Fijar en pantalla**: el botón **Fijar** del aviso, la chincheta del editor o el clic derecho dejan la captura flotando encima de las demás ventanas. Se arrastra para moverla; la rueda cambia el tamaño y `Ctrl`+rueda la transparencia; `Esc` la quita. Se esconden solas al capturar una ventana o una pantalla con scroll.
+- **Unir capturas**: **Unir capturas** en la ventana principal, o clic derecho en una captura reciente → **Unir con otras…**. Haz clic en ellas en el orden que quieras y elige abajo si van en columna o en fila, juntas o separadas. En los tres puntos están el color de fondo, igualar el tamaño y añadir otros archivos de imagen.
+- **Exportar e imprimir**: clic derecho en una captura reciente (o los botones del editor) para guardarla en PDF, JPG, WebP o PNG, o imprimirla. Las capturas largas se reparten en páginas A4. Los vídeos se exportan a MP4 o a GIF animado (12,5 imágenes/s, 960 px de ancho como máximo, sin sonido).
+
+</details>
+
+<details>
+<summary><b>La aplicación</b></summary>
+
+- **Tutoriales**: abajo en la ventana principal, en la bandeja o con `F1`.
+- **Tema claro y oscuro**: en **Ajustes → Inicio y aspecto** se elige **Como Windows** (de serie), **Claro** u **Oscuro**. El botón del sol o la luna, abajo en la ventana principal, cambia de uno a otro.
+- **Ajustes** persistentes: carpeta de destino, portapapeles, sonido, monitores, puntero, lupa, retardo, atajos globales, notificación, inicio con Windows.
+- **Bandeja del sistema**: se cierra a la bandeja y sigue lista para capturar. Clic en el icono muestra/oculta la ventana; el menú contextual permite capturar, abrir el modo captura, abrir la carpeta o salir.
+- **Instancia única**: si vuelves a abrir Easy Capture, la instancia existente se muestra en lugar de duplicarse.
+
+</details>
 
 ---
 
@@ -97,15 +218,13 @@ Ejemplos: `EasyCapture.exe --minimized`, `EasyCapture.exe --capture page`, `Easy
 
 | Qué | Ubicación |
 | --- | --- |
-| Capturas | `%USERPROFILE%\Pictures\Easy Capture` (se cambia en Ajustes → Carpeta de destino) |
+| Capturas | `%USERPROFILE%\Pictures\Easy Capture` (se cambia en Ajustes → Captura) |
 | Ajustes | `%APPDATA%\EasyCapture\config.json` |
 | Historial de capturas recientes | `%APPDATA%\EasyCapture\history.json` |
 | Estado en tiempo de ejecución (navegador de captura) | `%APPDATA%\EasyCapture\runtime.json` |
 | Perfil del navegador en modo captura | `%LOCALAPPDATA%\EasyCapture\capture-profile-<navegador>` |
 | Imagen sin anotaciones de las capturas editadas (se borra al eliminar la captura) | `%LOCALAPPDATA%\EasyCapture\edits` |
 | Registro de errores inesperados | `%LOCALAPPDATA%\EasyCapture\error.log` |
-
-**Privacidad:** todo ocurre en tu equipo. La única comunicación de red es local (`127.0.0.1`) entre Easy Capture y el navegador en modo captura.
 
 ---
 
@@ -118,7 +237,7 @@ python -m pip install -r requirements.txt
 python run_easy_capture.py
 ```
 
-Opcionalmente, para generar de nuevo el icono y el sonido:
+Opcionalmente, para generar de nuevo el icono, el sonido y la imagen de práctica:
 
 ```powershell
 python tools\make_assets.py
@@ -152,10 +271,11 @@ Easy-Capture/
 ├─ build.ps1                  Script de compilación
 ├─ requirements.txt           Dependencias de ejecución
 ├─ requirements-dev.txt       Dependencias para compilar (PyInstaller)
-├─ assets/                    icon.ico, icon.png, shutter.wav
-├─ design/logo/               Propuestas de icono (la A es la actual), el anterior y cómo se dibujan
+├─ assets/                    icon.ico, icon.png, shutter.wav, practica.png (la imagen de los tutoriales)
+├─ docs/imagenes/             Imágenes de esta página
+├─ design/logo/               Propuestas de icono (la E es la actual), el anterior y cómo se dibujan
 ├─ tools/
-│  ├─ make_assets.py          Genera el icono y el sonido
+│  ├─ make_assets.py          Genera el icono, el sonido y la imagen de práctica
 │  └─ version_info.txt        Metadatos de versión del .exe
 └─ src/easy_capture/
    ├─ app.py                  Controlador: ventana, bandeja, atajos, IPC, capturas
@@ -175,8 +295,8 @@ Easy-Capture/
    ├─ winapi.py               Utilidades Win32 (DPI, ventanas, portapapeles, inicio)
    ├─ paths.py, config.py     Rutas, ajustes, historial y estado
    ├─ sound.py                Sonido de obturador
-   └─ ui/                     Tema oscuro, iconos vectoriales, ventana, avisos, editor,
-                              superposición de región, diálogo de ajustes
+   └─ ui/                     Temas claro y oscuro, iconos vectoriales, ventana, ajustes, tutoriales,
+                              avisos, editor y superposición de región
 ```
 
 ---

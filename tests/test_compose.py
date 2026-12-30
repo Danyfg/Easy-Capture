@@ -15,7 +15,6 @@ from PySide6.QtWidgets import QApplication, QDialog
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from easy_capture import capture_service, config, edits, exporter, framing, joiner
 from easy_capture.ui import editor
-from easy_capture.ui.frame_dialog import FrameDialog
 from easy_capture.ui.join_dialog import JoinDialog
 from easy_capture.ui.pin import PinManager
 from easy_capture.ui.theme import build_qss
@@ -201,7 +200,7 @@ class FrameTests(Base):
                 ed = self.open()
                 ed.canvas._add(dict(RECT))
                 ed.set_frame({**FRAME, "background": background})
-                self.assertTrue(ed.btn_frame.isChecked())
+                self.assertEqual(ed.canvas.frame["background"], background)
                 p = ed.canvas.offset  # la imagen queda dentro del margen y se dibuja donde toca
                 self.assertEqual(ed.canvas._to_image(p), (0.0, 0.0))
                 ed._save()
@@ -212,7 +211,6 @@ class FrameTests(Base):
                 again = self.open()
                 self.assertEqual(again.canvas.image.size(), QSize(400, 300))
                 self.assertEqual(again.canvas.frame["background"], background)
-                self.assertTrue(again.btn_frame.isChecked())
                 flat = again._flat()
                 for ext in exporter.IMAGE_FORMATS:
                     target = exporter.export(flat, os.path.join(self.folder, f"x{ext}"))
@@ -225,18 +223,31 @@ class FrameTests(Base):
                     self.assertEqual(saved.size, (400, 300))
                 again.close()
 
-    def test_dialog(self):
-        dialog = FrameDialog(editor.load_qimage(self.path), None)
-        dialog.tone_buttons["sunset"].click()
-        dialog.sliders["padding"].setValue(12)
-        self.assertEqual((dialog.frame_style()["background"], dialog.frame_style()["padding"]), ("sunset", 12))
-        self.assertFalse(dialog.btn_remove.isVisibleTo(dialog))
-        dialog.sliders["padding"].setValue(0)
-        dialog.sliders["radius"].setValue(0)
-        self.assertIsNone(dialog.frame_style())
-        dialog = FrameDialog(editor.load_qimage(self.path), FRAME)
-        dialog.btn_remove.click()
-        self.assertIsNone(dialog.frame_style())
+    def test_options(self):
+        ed = self.open()
+        ed._save()
+        ed._select_tool("frame")  # se ve ya puesto
+        self.assertIsNotNone(ed.canvas.frame)
+        ed.options.tones["sunset"].click()
+        ed.options.sliders["padding"].setValue(12)
+        self.assertEqual((ed.canvas.frame["background"], ed.canvas.frame["padding"]), ("sunset", 12))
+        self.assertTrue(ed.options.tones["sunset"].isChecked())
+        slider, steps = ed.options.sliders["shadow"], len(ed.canvas._undo)
+        slider.setSliderDown(True)
+        for value in (10, 20, 30):
+            slider.setValue(value)
+        slider.setSliderDown(False)
+        self.assertEqual(len(ed.canvas._undo), steps + 1)  # un arrastre, un paso
+        ed.canvas.undo()
+        self.assertEqual((ed.canvas.frame["shadow"], slider.value()), (50, 50))
+        ed.options.sliders["padding"].setValue(0)
+        ed.options.sliders["radius"].setValue(0)
+        self.assertIsNone(ed.canvas.frame)
+        ed.canvas.undo()
+        self.assertIsNotNone(ed.canvas.frame)
+        ed.options.frame_remove.click()
+        self.assertIsNone(ed.canvas.frame)
+        self.assertTrue(ed.btn_view.isChecked())
 
 
 class JoinTests(Base):
@@ -355,6 +366,7 @@ class PinTests(Base):
         from easy_capture.app import EasyCaptureApp
         other = self.picture("b.png", (100, 100), "blue")
         app = Mock(_busy=False, settings=config.Settings(output_dir=self.folder, copy_to_clipboard=False))
+        app.join_files.side_effect = lambda *args: EasyCaptureApp.join_files(app, *args)
         dialog = Mock(chosen=[self.path, other])
         dialog.exec.return_value = QDialog.DialogCode.Accepted
         dialog.options.return_value = {"vertical": True}

@@ -5,20 +5,19 @@ from typing import Callable
 
 from PIL import Image
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from .. import screen_capture, winapi
 from ..screen_capture import DesktopShot
 from . import icons
-from .theme import COLORS, preferred_font
+from .tape import TAPE, paint_corners, paint_size, paint_tapes, size_text
+from .theme import head_font, qcolor, ui_font
 
-DIM = QColor(7, 9, 16, 135)
-ACCENT = QColor(93, 124, 255)
-ACCENT_LIGHT = QColor(168, 186, 255)
+DIM = QColor(11, 14, 13, 140)
 
-LOUPE_SIDE = 15  # píxeles que se ven en la lupa (impar: el elegido queda en el centro)
-LOUPE_CELL = 11.0  # tamaño de cada uno en la lupa
+LOUPE_COLS, LOUPE_ROWS = 21, 15  # píxeles que se ven en la lupa (impares: el elegido queda en el centro)
+LOUPE_CELL = 8.0  # tamaño de cada uno en la lupa
 ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
 Box = tuple[int, int, int, int]  # izquierda, arriba, derecha, abajo
 
@@ -158,9 +157,31 @@ class RegionOverlay(QWidget):
         """Botones para cambiar de forma: (zona, ¿libre?, texto)."""
         if not self._shapes or self._sel is not None:
             return []
-        w, h, y = 124.0, 34.0, 74.0
-        x = self._logical_w / 2.0 - w
-        return [(QRectF(x, y, w, h), False, "Rectángulo"), (QRectF(x + w, y, w, h), True, "Forma libre")]
+        bar, metrics, x = self._bar(), QFontMetricsF(ui_font(14, 600)), 9.0
+        out = []
+        for free, text in ((False, "Rectángulo"), (True, "Forma libre")):
+            width = metrics.horizontalAdvance(text) + 24
+            out.append((QRectF(bar.left() + x, bar.top() + 9, width, 30), free, text))
+            x += width
+        return out
+
+    def _hint(self) -> str:
+        if self._sel is not None:
+            size = "" if self._outline is not None else "Mayús: tamaño  ·  "
+            return f"Flechas: mover  ·  {size}Ctrl: de 10 en 10  ·  Intro: aceptar"
+        if self.freeform:
+            return "Dibuja el contorno y suelta  ·  Esc: cancelar"
+        last = "R: última zona  ·  " if self._last is not None else ""
+        return f"Clic: lo resaltado  ·  Rueda: ampliar o reducir  ·  {last}Esc: cancelar"
+
+    def _bar(self) -> QRectF:
+        """Barra de arriba: forma de la zona e instrucciones."""
+        width = QFontMetricsF(ui_font(13)).horizontalAdvance(self._hint()) + 34
+        if self._shapes and self._sel is None:
+            metrics = QFontMetricsF(ui_font(14, 600))
+            width += metrics.horizontalAdvance("Rectángulo") + metrics.horizontalAdvance("Forma libre") + 48 + 9
+        width = min(width, self._logical_w - 16)
+        return QRectF((self._logical_w - width) / 2, 14, width, 48)
 
     def _shape_at(self, pos: QPointF) -> bool | None:
         return next((free for rect, free, _text in self._shape_buttons() if rect.contains(pos)), None)
@@ -307,16 +328,19 @@ class RegionOverlay(QWidget):
         """Botones junto a la zona elegida: (sitio, acción, texto, icono)."""
         if self._sel is None or self._grip:
             return []
-        actions = (*(ACTIONS if self._shapes else VIDEO_ACTIONS), ("cancel", "", "close"))
-        widths = [40.0 if not text else 150.0 if len(text) > 8 else 100.0 for _action, text, _icon in actions]
-        total, height, gap = sum(widths), 38.0, 12.0
+        actions = (*(ACTIONS if self._shapes else VIDEO_ACTIONS), ("cancel", "Cancelar", "close"))
+        metrics = QFontMetricsF(ui_font(14, 600))
+        widths = [metrics.horizontalAdvance(text) + 54 for _action, text, _icon in actions]
+        total, height, gap = sum(widths), 34.0, 20.0
         r = self._logical(self._sel)
-        x = max(8.0, min(r.right() - total, self._logical_w - total - 8))
+        x = max(8.0, min(r.right() - total - 7, self._logical_w - total - 8))
+        if self._outline is None and r.top() < TAPE + 4:
+            gap += TAPE + 3  # la cinta no cabe arriba y va por debajo
         y = r.bottom() + gap
         if y + height > self._logical_h - 8:
-            y = r.top() - height - 48  # por encima de la etiqueta del tamaño
+            y = r.top() - height - 66  # por encima de la etiqueta del tamaño
         if y < 8:
-            y = min(r.bottom(), self._logical_h) - height - 16
+            y = min(r.bottom(), self._logical_h) - height - 20
         out = []
         for (action, text, icon_name), width in zip(actions, widths):
             out.append((QRectF(x, y, width, height), action, text, icon_name))
@@ -510,19 +534,18 @@ class RegionOverlay(QWidget):
         else:
             self._paint_box(p, full, box, guides=self._sel is not None or drawn is not None)
         if self._sel is not None:
-            self._paint_hint(p)
+            self._paint_bar(p)
             self._paint_actions(p)
         elif drawn is None:
             self._paint_crosshair(p)
-            self._paint_hint(p)
-            self._paint_shape_buttons(p)
+            self._paint_bar(p)
         resizing = self._grip and self._grip != "move"
         if self._loupe and not self.freeform and self._current is not None and (self._sel is None or resizing) \
                 and self._shape_at(self._current) is None:
             px, py = self._pixel_at(self._current)
             color = self._qimg.pixelColor(min(px, self._qimg.width() - 1), min(py, self._qimg.height() - 1))
             self._paint_loupe(p, px, py, color, color.name().upper(),
-                              f"X {self.monitor.left + px}   Y {self.monitor.top + py}")
+                              f"{self.monitor.left + px}, {self.monitor.top + py}")
         p.end()
 
     def _paint_box(self, p: QPainter, full: QRectF, box: Box, *, guides: bool) -> None:
@@ -534,69 +557,34 @@ class RegionOverlay(QWidget):
         hole.addRect(sel)
         p.fillPath(clip.subtracted(hole), DIM)
 
-        # Marco de selección
-        pen = QPen(ACCENT_LIGHT, 1.6)
-        pen.setCosmetic(False)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(sel.adjusted(0.5, 0.5, -0.5, -0.5))
+        if guides:  # si no, solo está resaltado: un clic lo elige
+            paint_tapes(p, sel, 1 / self._rx, full)
+        paint_corners(p, sel, "accent", 4.5, 22, edge=True)
+        paint_size(p, sel, size_text(box[2] - box[0], box[3] - box[1]), full)
 
-        if not guides:  # solo resaltado: un clic lo elige
-            self._paint_badge(p, sel, f"{box[2] - box[0]} × {box[3] - box[1]}")
-            return
-
-        # Guías exteriores
-        guide = QPen(QColor(168, 186, 255, 70), 1.0)
-        p.setPen(guide)
-        p.drawLine(QPointF(0, sel.top()), QPointF(sel.left(), sel.top()))
-        p.drawLine(QPointF(sel.right(), sel.top()), QPointF(self._logical_w, sel.top()))
-        p.drawLine(QPointF(0, sel.bottom()), QPointF(sel.left(), sel.bottom()))
-        p.drawLine(QPointF(sel.right(), sel.bottom()), QPointF(self._logical_w, sel.bottom()))
-        p.drawLine(QPointF(sel.left(), 0), QPointF(sel.left(), sel.top()))
-        p.drawLine(QPointF(sel.left(), sel.bottom()), QPointF(sel.left(), self._logical_h))
-        p.drawLine(QPointF(sel.right(), 0), QPointF(sel.right(), sel.top()))
-        p.drawLine(QPointF(sel.right(), sel.bottom()), QPointF(sel.right(), self._logical_h))
-
-        # Esquinas resaltadas
-        p.setPen(QPen(QColor("#FFFFFF"), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        L = 10.0
-        for cx, cy, dx, dy in (
-            (sel.left(), sel.top(), 1, 1),
-            (sel.right(), sel.top(), -1, 1),
-            (sel.left(), sel.bottom(), 1, -1),
-            (sel.right(), sel.bottom(), -1, -1),
-        ):
-            p.drawLine(QPointF(cx, cy), QPointF(cx + dx * L, cy))
-            p.drawLine(QPointF(cx, cy), QPointF(cx, cy + dy * L))
-
-        # Etiqueta con el tamaño en píxeles físicos
-        self._paint_badge(p, sel, f"{box[2] - box[0]} × {box[3] - box[1]}")
+    @staticmethod
+    def _paint_panel(p: QPainter, box: QRectF) -> None:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor("float"))
+        p.drawRoundedRect(box, 7, 7)
 
     def _paint_actions(self, p: QPainter) -> None:
         buttons = self._action_buttons()
         if not buttons:
             return
         box = buttons[0][0].united(buttons[-1][0])
-        p.setPen(QPen(QColor(255, 255, 255, 40), 1.0))
-        p.setBrush(QColor(14, 17, 26, 240))
-        p.drawRoundedRect(box.adjusted(-4, -4, 4, 4), 11, 11)
-        font = QFont(preferred_font())
-        font.setPointSizeF(10.0)
-        font.setWeight(QFont.Weight.DemiBold)
-        p.setFont(font)
+        self._paint_panel(p, box.adjusted(-7, -7, 7, 7))
         for rect, action, text, icon_name in buttons:
-            hover = action == self._hover_button
-            if action == "save" or hover:
+            main, hover = action == "save", action == self._hover_button
+            if main or hover:
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush((ACCENT.lighter(112) if hover else ACCENT) if action == "save" else QColor(255, 255, 255, 30))
-                p.drawRoundedRect(rect, 8, 8)
-            p.setPen(QColor("#FFFFFF" if action == "save" or hover else "#D5DCEE"))
-            width = p.fontMetrics().horizontalAdvance(text) + 8 if text else 0
-            x = rect.center().x() - (18 + width) / 2
-            icons.icon(icon_name, "#FFFFFF", 18).paint(p, int(x), int(rect.center().y() - 9), 18, 18)
-            if text:
-                p.drawText(QRectF(x + 26, rect.top(), rect.right() - x - 26, rect.height()),
-                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+                p.setBrush(qcolor(("accent_hi" if hover else "accent") if main else "float_hi"))
+                p.drawRoundedRect(rect, 5, 5)
+            tone = "on_accent" if main else "float_text"
+            icons.icon(icon_name, tone, 18).paint(p, int(rect.left() + 14), int(rect.center().y() - 9), 18, 18)
+            p.setFont(ui_font(14, 600 if main else 400))
+            p.setPen(qcolor(tone))
+            p.drawText(rect.adjusted(40, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
 
     def _paint_freeform(self, p: QPainter, full: QRectF, path: list[QPointF], *, closed: bool) -> None:
         shape = QPainterPath()
@@ -610,55 +598,11 @@ class RegionOverlay(QWidget):
         if closed:
             path = [*path, path[0]]
         else:  # la línea que cerrará la forma, discontinua
-            p.setPen(QPen(QColor(168, 186, 255, 150), 1.4, Qt.PenStyle.DashLine))
+            p.setPen(QPen(qcolor("accent", 0.7), 1.5, Qt.PenStyle.DashLine))
             p.drawLine(path[-1], path[0])
-        p.setPen(QPen(ACCENT_LIGHT, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        p.drawPolyline(QPolygonF(path))
-
-    def _paint_shape_buttons(self, p: QPainter) -> None:
-        buttons = self._shape_buttons()
-        if not buttons:
-            return
-        box = buttons[0][0].united(buttons[1][0])
-        p.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
-        p.setBrush(QColor(14, 17, 26, 225))
-        p.drawRoundedRect(box.adjusted(-3, -3, 3, 3), 10, 10)
-        for rect, free, text in buttons:
-            active = free == self.freeform
-            if active:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(ACCENT)
-                p.drawRoundedRect(rect, 8, 8)
-            p.setPen(QColor("#FFFFFF" if active else "#B9C3DA"))
-            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
-
-    def _paint_badge(self, p: QPainter, sel: QRectF, text: str) -> None:
-        font = QFont(preferred_font())
-        font.setPointSizeF(10.0)
-        font.setWeight(QFont.Weight.DemiBold)
-        p.setFont(font)
-        fm = p.fontMetrics()
-        tw = fm.horizontalAdvance(text) + 20
-        th = fm.height() + 10
-        x = sel.left()
-        y = sel.top() - th - 8
-        if y < 8:
-            y = sel.top() + 8
-        if x + tw > self._logical_w - 6:
-            x = max(6.0, self._logical_w - tw - 6)
-        if x < sel.left():
-            x = sel.left() + 6
-        if x + tw > sel.right() - 4:
-            x = max(4.0, min(x, sel.right() - tw - 4))
-        box = QRectF(x, y, tw, th)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(17, 22, 38, 235))
-        p.drawRoundedRect(box, 7, 7)
-        p.setPen(QPen(QColor(93, 124, 255, 170), 1.0))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 7, 7)
-        p.setPen(QColor("#F2F5FF"))
-        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        for color, width in (("float", 6.0), ("accent", 3.0)):  # el ribete se ve sobre cualquier fondo
+            p.setPen(QPen(qcolor(color), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPolyline(QPolygonF(path))
 
     def _paint_crosshair(self, p: QPainter) -> None:
         if self._current is None:
@@ -667,94 +611,97 @@ class RegionOverlay(QWidget):
         p.drawLine(QPointF(self._current.x(), 0), QPointF(self._current.x(), self._logical_h))
         p.drawLine(QPointF(0, self._current.y()), QPointF(self._logical_w, self._current.y()))
 
-    def _paint_hint(self, p: QPainter) -> None:
-        text = "Arrastra para elegir una zona   ·   Clic: lo resaltado   ·   Rueda: ampliar o reducir lo resaltado   ·   Esc: cancelar"
-        if self._last is not None:
-            text = text.replace("Esc:", "R: última zona   ·   Esc:")
-        if self._sel is not None:
-            text = "Flechas: mover   ·   Mayús + flechas: tamaño   ·   Con Ctrl: de 10 en 10   ·   Intro: aceptar   ·   Esc: cancelar"
-            if self._outline is not None:
-                text = text.replace("Mayús + flechas: tamaño   ·   ", "")
-        elif self.freeform:
-            text = "Dibuja el contorno de lo que quieras capturar y suelta   ·   Esc para cancelar"
-        self._paint_pill(p, text)
-
-    def _paint_pill(self, p: QPainter, text: str) -> None:
-        """Instrucciones, arriba en el centro."""
-        font = QFont(preferred_font())
-        font.setPointSizeF(10.0)
-        font.setWeight(QFont.Weight.DemiBold)
-        p.setFont(font)
-        fm = p.fontMetrics()
-        tw = fm.horizontalAdvance(text) + 36
-        th = fm.height() + 18
-        x = (self._logical_w - tw) / 2.0
-        y = 26.0
-        box = QRectF(x, y, tw, th)
+    def _paint_bar(self, p: QPainter) -> None:
+        """Arriba en el centro: forma de la zona e instrucciones."""
+        bar, buttons = self._bar(), self._shape_buttons()
         if self._sel is not None:
             # Que no tape lo elegido ni los botones; si no cabe en ningún sitio, no se enseña
             busy = [self._logical(self._sel), *(rect for rect, *_rest in self._action_buttons())]
-            for top in (y, self._logical_h - th - 26):
-                box.moveTop(top)
-                if not any(box.intersects(rect) for rect in busy):
+            for top in (bar.top(), self._logical_h - bar.height() - 14):
+                bar.moveTop(top)
+                if not any(bar.intersects(rect) for rect in busy):
                     break
             else:
                 return
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(14, 17, 26, 215))
-        p.drawRoundedRect(box, th / 2.0, th / 2.0)
-        p.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), th / 2.0, th / 2.0)
-        p.setPen(QColor("#E9EDF7"))
-        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        self._paint_panel(p, bar)
+        left = bar.left() + 17
+        if buttons:
+            box = buttons[0][0].united(buttons[1][0])
+            left = box.right() + 18
+            p.setBrush(qcolor("float_hi"))
+            p.drawRoundedRect(box.adjusted(-2, -2, 2, 2), 5, 5)
+            for rect, free, text in buttons:
+                on = free == self.freeform
+                if on:
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(qcolor("accent"))
+                    p.drawRoundedRect(rect, 4, 4)
+                p.setFont(ui_font(14, 600 if on else 400))
+                p.setPen(qcolor("on_accent" if on else "float_text2"))
+                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+        p.setFont(ui_font(13))
+        p.setPen(qcolor("float_text"))
+        room = QRectF(left, bar.top(), bar.right() - 14 - left, bar.height())
+        text = p.fontMetrics().elidedText(self._hint(), Qt.TextElideMode.ElideRight, int(room.width()) + 2)
+        p.drawText(room, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
 
     def _paint_loupe(self, p: QPainter, px: int, py: int, color: QColor, title: str, detail: str) -> None:
-        """Los píxeles de alrededor de (px, py), ampliados, con dos líneas de texto."""
-        size, foot, gap = LOUPE_SIDE * LOUPE_CELL, 58.0, 22.0
+        """Los píxeles de alrededor de (px, py), ampliados, con el color y un dato al pie."""
+        w, h, gap, cell = LOUPE_COLS * LOUPE_CELL, LOUPE_ROWS * LOUPE_CELL, 24.0, LOUPE_CELL
+        font = head_font(13, 500)
+        metrics = QFontMetricsF(font)
+        lines = 1 if metrics.horizontalAdvance(title + detail) + 48 <= w else 2
+        foot = 28.0 if lines == 1 else 48.0
         x, y = (px + 0.5) / self._rx + gap, (py + 0.5) / self._ry + gap
-        if x + size > self._logical_w - 6:
-            x -= size + 2 * gap
-        if y + size + foot > self._logical_h - 6:
-            y -= size + foot + 2 * gap
-        box = QRectF(x, y, size, size + foot)
+        if x + w > self._logical_w - 6:
+            x -= w + 2 * gap
+        if y + h + foot > self._logical_h - 6:
+            y -= h + foot + 2 * gap
+        box = QRectF(x, y, w, h + foot)
         shape = QPainterPath()
-        shape.addRoundedRect(box, 12, 12)
+        shape.addRoundedRect(box, 6, 6)
         p.save()
         p.setClipPath(shape)
-        p.fillRect(box, QColor(14, 17, 26))
+        p.fillRect(box, qcolor("float"))
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        half = LOUPE_SIDE // 2
-        for row in range(LOUPE_SIDE):
-            for col in range(LOUPE_SIDE):
-                sx, sy = px + col - half, py + row - half
+        cx, cy = LOUPE_COLS // 2, LOUPE_ROWS // 2
+        for row in range(LOUPE_ROWS):
+            for col in range(LOUPE_COLS):
+                sx, sy = px + col - cx, py + row - cy
                 if self._qimg.valid(sx, sy):
-                    p.fillRect(QRectF(x + col * LOUPE_CELL, y + row * LOUPE_CELL, LOUPE_CELL, LOUPE_CELL), self._qimg.pixelColor(sx, sy))
-        p.setPen(QPen(QColor(128, 128, 128, 60), 1))
-        for i in range(1, LOUPE_SIDE):
-            p.drawLine(QPointF(x + i * LOUPE_CELL, y), QPointF(x + i * LOUPE_CELL, y + size))
-            p.drawLine(QPointF(x, y + i * LOUPE_CELL), QPointF(x + size, y + i * LOUPE_CELL))
+                    p.fillRect(QRectF(x + col * cell, y + row * cell, cell, cell), self._qimg.pixelColor(sx, sy))
+        # La cruz amarilla deja ver los píxeles por los que pasa
+        band = qcolor("accent", 0.55)
+        for part in (QRectF(x, y + cy * cell, cx * cell, cell), QRectF(x + (cx + 1) * cell, y + cy * cell, cx * cell, cell),
+                     QRectF(x + cx * cell, y, cell, cy * cell), QRectF(x + cx * cell, y + (cy + 1) * cell, cell, cy * cell)):
+            p.fillRect(part, band)
         p.restore()
 
         # El píxel elegido, con doble borde para que se vea sobre cualquier color
-        cell = QRectF(x + half * LOUPE_CELL, y + half * LOUPE_CELL, LOUPE_CELL, LOUPE_CELL)
+        center = QRectF(x + cx * cell, y + cy * cell, cell, cell)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor("#000000"), 3.4))
-        p.drawRect(cell)
-        p.setPen(QPen(QColor("#FFFFFF"), 1.6))
-        p.drawRect(cell)
-
-        p.setPen(QPen(QColor(255, 255, 255, 90), 1.2))
+        p.setPen(QPen(qcolor("float"), 1.5))
+        p.drawRect(center.adjusted(-0.5, -0.5, 0.5, 0.5))
+        p.setPen(QPen(qcolor("accent"), 2))
+        p.drawRect(center.adjusted(-2, -2, 2, 2))
+        p.setPen(QPen(qcolor("float"), 2))
         p.drawPath(shape)
+
+        side = 14.0 if lines == 1 else 28.0
+        p.setPen(QPen(QColor(255, 255, 255, 110), 1))
         p.setBrush(color)
-        p.drawRoundedRect(QRectF(x + 11, y + size + 12, 34, 34), 7, 7)
-        font = QFont(preferred_font())
-        for text, top, points, tint in ((title, 9, 11.0, "#FFFFFF"), (detail, 30, 8.5, "#B9C3DA")):
-            font.setPointSizeF(points)
-            font.setWeight(QFont.Weight.DemiBold)
-            p.setFont(font)
-            p.setPen(QColor(tint))
-            p.drawText(QRectF(x + 54, y + size + top, size - 58, 20), Qt.AlignmentFlag.AlignVCenter, text)
+        p.drawRoundedRect(QRectF(x + 10, y + h + (foot - side) / 2, side, side), 3, 3)
+        text = QRectF(x + side + 18, y + h, w - side - 28, foot)
+        p.setFont(font)
+        p.setPen(qcolor("float_text"))
+        if lines == 1:
+            p.drawText(text, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, title)
+            p.setPen(qcolor("float_text2"))
+            p.drawText(text, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, detail)
+        else:
+            p.drawText(text.adjusted(0, 6, 0, -24), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, title)
+            p.setPen(qcolor("float_text2"))
+            p.drawText(text.adjusted(0, 24, 0, -6), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, detail)
 
 
 class RegionSelector(QObject):

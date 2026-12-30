@@ -1,18 +1,18 @@
 """Componentes reutilizables de la interfaz."""
 from __future__ import annotations
 
-import math
 import time
+from typing import Callable
 
-from PySide6.QtCore import Property, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QImageReader, QLinearGradient, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QConicalGradient, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QListView, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QAbstractButton, QApplication, QComboBox, QLabel, QListView, QMenu, QPushButton, QSizePolicy, QWidget,
 )
 
-from ..exporter import IMAGE_FORMATS, VIDEO_FORMATS
-from . import icons
-from .theme import COLORS
+from . import icons, theme
+from .motion import FAST, Glide, Tween
+from .theme import head_font, qcolor, ui_font
 
 
 def repolish(widget: QWidget) -> None:
@@ -29,20 +29,54 @@ def set_prop(widget: QWidget, name: str, value) -> None:
     repolish(widget)
 
 
-def make_button(
-    text: str,
-    object_name: str = "secondaryBtn",
-    icon_name: str | None = None,
-    icon_color: str = "#DCE3F5",
-    icon_size: int = 18,
-    parent: QWidget | None = None,
-) -> QPushButton:
+# --- Botones y textos ---------------------------------------------------------
+_ICON_COLORS = {"primary": "on_accent", "danger": "danger"}
+
+
+def tip_html(text: str, key: str = "") -> str:
+    """Etiqueta emergente con el atajo en amarillo."""
+    return f"{text}&nbsp;&nbsp;<span style='color:{theme.color('accent')}'>{key}</span>" if key else text
+
+
+def set_icon(btn: QPushButton, name: str, size: int = 18, color: str = "", checked: str = "") -> None:
+    """Icono que se vuelve a pintar solo al cambiar de tema."""
+    btn._icon = (name, size, color, checked)  # type: ignore[attr-defined]
+    _paint_icon(btn)
+
+
+def _paint_icon(btn: QPushButton) -> None:
+    name, size, color, checked = btn._icon  # type: ignore[attr-defined]
+    color = color or _ICON_COLORS.get(btn.objectName(), "text")
+    off = "float_off" if color.startswith("float") else "off"
+    pad = 5 if btn.text() else 0
+    btn.setIcon(icons.icon(name, color, size, checked=checked, off=off, pad=pad))
+    btn.setIconSize(QSize(size + pad, size))
+
+
+def _repaint_icons() -> None:
+    for widget in QApplication.allWidgets():
+        if isinstance(widget, QPushButton) and hasattr(widget, "_icon"):
+            _paint_icon(widget)
+
+
+theme.notifier.changed.connect(_repaint_icons)
+
+
+def make_button(text: str, kind: str = "tinted", icon: str = "", parent: QWidget | None = None, *, tip: str = "",
+                key: str = "", size: int = 18, color: str = "") -> QPushButton:
+    """`kind`: flat, tinted, primary, danger, warnFlat o icon (solo el icono, cuadrado)."""
     btn = QPushButton(text, parent)
-    btn.setObjectName(object_name)
+    btn.setObjectName(kind)
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    if icon_name:
-        btn.setIcon(icons.icon(icon_name, icon_color, icon_size))
-        btn.setIconSize(QSize(icon_size, icon_size))
+    btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # el borde de foco solo aparece con el teclado
+    btn.setSizePolicy(QSizePolicy.Policy.Fixed if kind == "icon" else QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    if kind == "icon":
+        btn.setFixedSize(34, 34)
+    if icon:
+        set_icon(btn, icon, size, color)
+    if tip or key:
+        btn.setToolTip(tip_html(tip or text, key))
+    btn.setAccessibleName(text or tip)
     return btn
 
 
@@ -55,9 +89,46 @@ def make_label(text: str, object_name: str | None = None, parent: QWidget | None
     return lbl
 
 
-def elide(text: str, width: int, mode: Qt.TextElideMode = Qt.TextElideMode.ElideRight) -> str:
-    metrics = QFontMetrics(QLabel().font())
-    return metrics.elidedText(text, mode, width)
+def make_menu(parent: QWidget | None = None) -> QMenu:
+    """Menú con las esquinas redondeadas de verdad."""
+    menu = QMenu(parent)
+    round_menu(menu)
+    return menu
+
+
+def round_menu(menu: QMenu) -> None:
+    menu.setWindowFlags(menu.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
+    menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+
+def menu_icon(name: str, color: str = "text"):
+    return icons.icon(name, color, 17, active="on_accent")
+
+
+class ElidedLabel(QLabel):
+    """Texto de una línea que se acorta con puntos suspensivos si no cabe."""
+
+    def __init__(self, object_name: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName(object_name)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._full = ""
+
+    def setText(self, text: str) -> None:  # noqa: N802
+        self._full = text
+        self._fit()
+
+    def text(self) -> str:
+        return self._full
+
+    def _fit(self) -> None:
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(0, self.width()))
+        super().setText(shown)
+        self.setToolTip(self._full if shown != self._full else "")
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit()
 
 
 def format_when(ts: float | None) -> str:
@@ -81,143 +152,412 @@ def format_when(ts: float | None) -> str:
     return time.strftime("%d/%m/%Y", lt)
 
 
-# --- Interruptor ------------------------------------------------------------
-class ToggleSwitch(QAbstractButton):
-    """Interruptor deslizante moderno (en lugar de una casilla clásica)."""
+# --- Teclas dibujadas -----------------------------------------------------------
+def combo_text(combo: str) -> str:
+    """«Ctrl+Shift+R» como se lee en el teclado."""
+    return combo.replace("Shift", "Mayús").replace("+", " + ")
 
-    def __init__(self, parent: QWidget | None = None):
+
+def paint_key(p: QPainter, r: QRectF, text: str, size: float = 14, back: str = "bg", fore: str = "text",
+              shade: str = "line", radius: float = 4) -> None:
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    if shade:
+        p.setBrush(qcolor(shade))
+        p.drawRoundedRect(r, radius, radius)
+    p.setBrush(qcolor(back))
+    p.drawRoundedRect(r.adjusted(0, 0, 0, -2 if shade else 0), radius, radius)
+    p.setFont(head_font(size, 500))
+    p.setPen(qcolor(fore))
+    p.drawText(r.adjusted(0, 0, 0, -1 if shade else 1), Qt.AlignmentFlag.AlignCenter, text)
+    p.restore()
+
+
+class KeyCaps(QWidget):
+    """Una combinación dibujada como teclas: [Ctrl] + [Alt] + [R]"""
+
+    def __init__(self, combo: str = "", height: int = 26, size: float = 14, joined: bool = True, back: str = "bg",
+                 parent: QWidget | None = None):
         super().__init__(parent)
-        self.setCheckable(True)
-        self.setFixedSize(44, 26)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self._offset = 0.0
-        self._anim = QPropertyAnimation(self, b"offset", self)
-        self._anim.setDuration(150)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.toggled.connect(self._animate)
+        self._size, self._joined, self._back = size, joined, back
+        self.setFixedHeight(height)
+        self._keys: list[str] = []
+        self.trailing = False  # un «+» al final: falta la última tecla
+        self.set_combo(combo)
 
-    def _get_offset(self) -> float:
-        return self._offset
-
-    def _set_offset(self, value: float) -> None:
-        self._offset = float(value)
+    def set_combo(self, combo: str, trailing: bool = False) -> None:
+        self._keys = [k for k in combo_text(combo).split(" + ") if k]
+        self.trailing = trailing
+        self.setAccessibleName(combo_text(combo))
+        self.setFixedWidth(int(max((r.right() for r, _t in self._layout()), default=0) + 1))
         self.update()
 
-    offset = Property(float, _get_offset, _set_offset)
+    def _layout(self) -> list[tuple[QRectF, str]]:
+        out, x, h = [], 0.0, float(self.height())
+        metrics = QFontMetricsF(head_font(self._size, 500))
+        for i, key in enumerate(self._keys):
+            w = max(h, metrics.horizontalAdvance(key) + self._size)
+            out.append((QRectF(x, 0, w, h), key))
+            x += w
+            if self._joined and (i < len(self._keys) - 1 or self.trailing):
+                out.append((QRectF(x, 0, 18, h), "+"))
+                x += 18
+            elif not self._joined:
+                x += 6
+        return out
 
-    def setChecked(self, checked: bool) -> None:  # noqa: N802
-        super().setChecked(checked)
-        self._anim.stop()
-        self._offset = 1.0 if self.isChecked() else 0.0
-        self.update()
-
-    def _animate(self, checked: bool) -> None:
-        self._anim.stop()
-        self._anim.setStartValue(self._offset)
-        self._anim.setEndValue(1.0 if checked else 0.0)
-        self._anim.start()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
+    def paintEvent(self, _event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        w, h = self.width(), self.height()
-        r = h / 2.0
-        p.setPen(Qt.PenStyle.NoPen)
-        if self.isEnabled() and self.isChecked():
-            grad = QLinearGradient(0, 0, w, 0)
-            grad.setColorAt(0.0, QColor("#5D7CFF"))
-            grad.setColorAt(1.0, QColor("#8B5CF6"))
-            p.setBrush(grad)
-        else:
-            p.setBrush(QColor("#3A445E") if self.isChecked() else QColor("#2B3349"))
-        p.drawRoundedRect(QRectF(0, 0, w, h), r, r)
-        kr = r - 3.0
-        cx = r + self._offset * (w - 2 * r)
-        p.setBrush(QColor("#FFFFFF") if self.isChecked() else QColor("#AEB8CF"))
-        p.drawEllipse(QPointF(cx, h / 2.0), kr, kr)
-        if self.hasFocus():
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QColor(93, 124, 255, 120))
-            p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), r, r)
+        for r, text in self._layout():
+            if text == "+" and self._joined:
+                p.setFont(head_font(12))
+                p.setPen(qcolor("text2"))
+                p.drawText(r, Qt.AlignmentFlag.AlignCenter, "+")
+            else:
+                paint_key(p, r, text, self._size, self._back)
         p.end()
 
 
-class ToggleRow(QWidget):
-    """Fila con texto a la izquierda e interruptor a la derecha."""
+# --- Interruptores ----------------------------------------------------------------
+SWITCH = QSize(36, 20)
 
-    toggled = Signal(bool)
+
+def paint_switch(p: QPainter, r: QRectF, t: float, enabled: bool = True) -> None:
+    """`t`: de 0 (apagado) a 1 (encendido)."""
+    dark = theme.is_dark()
+    p.save()
+    p.setOpacity(p.opacity() * (1.0 if enabled else 0.4))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(qcolor("control"), 1.5))
+    if t < 1:
+        p.drawRoundedRect(r.adjusted(0.75, 0.75, -0.75, -0.75), r.height() / 2, r.height() / 2)
+    p.setPen(Qt.PenStyle.NoPen)
+    if t > 0:
+        p.save()
+        p.setOpacity(p.opacity() * t)
+        p.setBrush(qcolor("accent" if dark else "float"))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.restore()
+    p.setBrush(qcolor(("on_accent" if dark else "accent") if t > 0.5 else "control"))
+    p.drawEllipse(QPointF(r.left() + 10 + 16 * t, r.center().y()), 6, 6)
+    p.restore()
+
+
+class _Switch(QAbstractButton):
+    """Base: se marca y se desmarca deslizando el botón."""
+
+    def __init__(self, text: str, checked: bool, tooltip: str, parent: QWidget | None):
+        super().__init__(parent)
+        self.setText(text)
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName(text)
+        self.setToolTip(tooltip)
+        self._slide = Tween(self, lambda _v: self.update())
+        self.setChecked(checked)
+        self._slide.jump(float(checked))
+        self.toggled.connect(lambda on: self._slide.go(float(on)))
+
+    def _paint_focus(self, p: QPainter, r: QRectF) -> None:
+        if self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(qcolor("frame"), 2))
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 5, 5)
+
+
+class ToggleSwitch(_Switch):
+    """Interruptor con su texto detrás."""
 
     def __init__(self, text: str, checked: bool = False, tooltip: str = "", parent: QWidget | None = None):
-        super().__init__(parent)
-        self._label = QLabel(text, self)
-        self._label.setObjectName("fieldLabel")
-        self._label.setCursor(Qt.CursorShape.PointingHandCursor)
-        if tooltip:
-            self.setToolTip(tooltip)
-        self.switch = ToggleSwitch(self)
-        self.switch.setChecked(checked)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(10)
-        lay.addWidget(self._label, 1)
-        lay.addWidget(self.switch, 0, Qt.AlignmentFlag.AlignRight)
-        self.switch.toggled.connect(self.toggled.emit)
-        self._label.mouseReleaseEvent = self._label_clicked  # type: ignore[method-assign]
+        super().__init__(text, checked, tooltip, parent)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
-    def _label_clicked(self, event) -> None:
-        if self.isEnabled():
-            self.switch.toggle()
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(int(QFontMetricsF(ui_font()).horizontalAdvance(self.text())) + SWITCH.width() + 18, 34)
 
-    def isChecked(self) -> bool:  # noqa: N802
-        return self.switch.isChecked()
-
-    def setChecked(self, value: bool) -> None:  # noqa: N802
-        self.switch.setChecked(value)
-
-    def text(self) -> str:
-        return self._label.text()
-
-    def setText(self, text: str) -> None:  # noqa: N802
-        self._label.setText(text)
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(4, (self.height() - SWITCH.height()) / 2, SWITCH.width(), SWITCH.height())
+        paint_switch(p, r, self._slide.value, self.isEnabled())
+        p.setFont(ui_font())
+        p.setPen(qcolor("text" if self.isEnabled() else "off"))
+        p.drawText(QRectF(r.right() + 9, 0, self.width(), self.height()), Qt.AlignmentFlag.AlignVCenter, self.text())
+        self._paint_focus(p, QRectF(self.rect()))
+        p.end()
 
 
-# --- Marco pulsable ---------------------------------------------------------
-class ClickableFrame(QFrame):
-    clicked = Signal()
-    right_clicked = Signal(object)
+class ToggleRow(_Switch):
+    """Fila entera pulsable: texto a la izquierda e interruptor a la derecha.
 
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
+    `note`: aclaración detrás del texto. `example`: dato de muestra que se tapa al encenderlo.
+    `inset`: margen lateral, donde sale la marca amarilla al pasar por encima."""
+
+    hovered = Signal()
+
+    def __init__(self, text: str, checked: bool = False, tooltip: str = "", parent: QWidget | None = None, *,
+                 note: str = "", example: str = "", inset: int = 0, line: bool = False, height: int = 36):
+        super().__init__(text, checked, tooltip, parent)
+        self._note, self._example, self._inset, self._line = note, example, inset, line
+        self.pixelate = False  # cómo se tapa el ejemplo
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setFixedHeight(height)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        w = QFontMetricsF(ui_font()).horizontalAdvance(self.text() + self._note) + 2 * self._inset + 66
+        return QSize(int(w), self.height())
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self.hovered.emit()
+        super().enterEvent(event)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        self.hovered.emit()
+        super().focusInEvent(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w, h, m = self.width(), self.height(), self._inset
+        if self._line:
+            p.fillRect(QRectF(m, 0, w - 2 * m, 1), qcolor("line"))
+        if m and self.isEnabled() and (self.underMouse() or self.hasFocus()):
+            p.setPen(QPen(QColor(0, 0, 0, 64), 1))
+            p.setBrush(qcolor("accent"))
+            p.drawRoundedRect(QRectF(m - 14, h / 2 - 10, 5, 20), 2.5, 2.5)
+        elif not m:
+            self._paint_focus(p, QRectF(self.rect()))
+        p.setFont(ui_font())
+        p.setPen(qcolor("text" if self.isEnabled() else "off"))
+        p.drawText(QRectF(m, 0, w, h), Qt.AlignmentFlag.AlignVCenter, self.text())
+        if self._note:
+            x = m + p.fontMetrics().horizontalAdvance(self.text() + " ")
+            p.setFont(ui_font(12))
+            p.setPen(qcolor("text2"))
+            p.drawText(QRectF(x, 1, w - x, h), Qt.AlignmentFlag.AlignVCenter, self._note)
+        if self._example:
+            self._paint_example(p, m + 268.0, h)
+        paint_switch(p, QRectF(w - m - SWITCH.width(), (h - SWITCH.height()) / 2, SWITCH.width(), SWITCH.height()),
+                     self._slide.value, self.isEnabled())
+        p.end()
+
+    def _paint_example(self, p: QPainter, x: float, h: float) -> None:
+        p.setFont(ui_font())
+        r = QRectF(x, h / 2 - 11, p.fontMetrics().horizontalAdvance(self._example) + 10, 22)
+        p.setPen(qcolor("text2"))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, self._example)
+        cover = QRectF(r.x(), r.y(), r.width() * self._slide.value, r.height())
+        if not self.pixelate:
+            p.fillRect(cover, qcolor("text"))
+            return
+        p.save()
+        p.setClipRect(cover)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        for i in range(int(r.width() // 7) + 1):
+            for j in range(4):
+                p.fillRect(QRectF(r.x() + i * 7, r.y() + j * 7, 7, 7), QColor(("#9AA39E", "#6E7772", "#B9C0BC")[(i * 2 + j * j) % 3]))
+        p.restore()
+
+
+# --- Elegir una de varias ------------------------------------------------------------
+class Segmented(QWidget):
+    """Opciones en fila; un bloque amarillo se desliza hasta la elegida."""
+
+    currentIndexChanged = Signal(int)
+
+    def __init__(self, items: list[tuple[str, object]], parent: QWidget | None = None, *, floating: bool = False,
+                 draw: Callable[[QPainter, QRectF, int], None] | None = None, item_width: int = 0, tip: str = ""):
+        """`draw(p, sitio, índice)`: pinta cada opción en lugar de su texto."""
+        super().__init__(parent)
+        self._items, self._floating, self._draw, self._item_width = items, floating, draw, item_width
+        self._index, self._hover = 0, -1
+        self._glide = Glide(self)
+        self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._enabled_state = True
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setFixedSize(self.sizeHint())
+        self.setAccessibleName(tip)
+        self._tip = tip
+        self._settle()
 
-    def setEnabledState(self, enabled: bool) -> None:  # noqa: N802
-        self._enabled_state = enabled
-        self.setProperty("disabled", not enabled)
-        self.setCursor(Qt.CursorShape.PointingHandCursor if enabled else Qt.CursorShape.ArrowCursor)
-        repolish(self)
+    def _widths(self) -> list[float]:
+        if self._item_width:
+            return [float(self._item_width)] * len(self._items)
+        metrics = QFontMetricsF(ui_font(14, 600))
+        return [metrics.horizontalAdvance(text) + 24 for text, _value in self._items]
 
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
-            if self._enabled_state:
-                self.clicked.emit()
-                event.accept()
-                return
-        if event.button() == Qt.MouseButton.RightButton and self.rect().contains(event.position().toPoint()):
-            self.right_clicked.emit(event.globalPosition().toPoint())
-        super().mouseReleaseEvent(event)
+    def _cells(self) -> list[QRectF]:
+        out, x = [], 2.0
+        for w in self._widths():
+            out.append(QRectF(x, 2, w, 30))
+            x += w
+        return out
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(round(sum(self._widths()) + 4), 34)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def currentIndex(self) -> int:  # noqa: N802
+        return self._index
+
+    def currentData(self):  # noqa: N802
+        return self._items[self._index][1]
+
+    def itemData(self, index: int):  # noqa: N802
+        return self._items[index][1]
+
+    def findText(self, text: str) -> int:  # noqa: N802
+        return next((i for i, (t, _v) in enumerate(self._items) if t == text), -1)
+
+    def findData(self, value) -> int:  # noqa: N802
+        return next((i for i, (_t, v) in enumerate(self._items) if v == value), -1)
+
+    def setCurrentIndex(self, index: int) -> None:  # noqa: N802
+        if not 0 <= index < len(self._items) or index == self._index:
+            return
+        self._index = index
+        self._settle()
+        self.update()
+        self.currentIndexChanged.emit(index)
+
+    def _settle(self) -> None:
+        self._glide.to(self._cells()[self._index])
+
+    def _at(self, pos: QPointF) -> int:
+        return next((i for i, r in enumerate(self._cells()) if r.left() <= pos.x() < r.right()), -1)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setCurrentIndex(self._at(event.position()))
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        index = self._at(event.position())
+        if index != self._hover:
+            self._hover = index
+            self.setToolTip(self._items[index][0] if index >= 0 and self._draw else self._tip)
+            self.update()
+
+    def leaveEvent(self, _event) -> None:  # noqa: N802
+        self._hover = -1
+        self.update()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        step = {Qt.Key.Key_Right: 1, Qt.Key.Key_Down: 1, Qt.Key.Key_Left: -1, Qt.Key.Key_Up: -1}.get(event.key())
+        if step:
+            self.setCurrentIndex((self._index + step) % len(self._items))
+        else:
+            super().keyPressEvent(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor("float_hi" if self._floating else "sunk"))
+        p.drawRoundedRect(QRectF(self.rect()), 5, 5)
+        p.setBrush(qcolor("accent"))
+        p.drawRoundedRect(self._glide.rect, 4, 4)
+        plain, soft = ("float_text", "float_text2") if self._floating else ("text", "text2")
+        for i, r in enumerate(self._cells()):
+            on = i == self._index
+            p.setPen(qcolor("on_accent" if on else plain if i == self._hover or not self._floating else soft))
+            if self._draw:
+                self._draw(p, r, i)
+            else:
+                p.setFont(ui_font(14, 600 if on else 400))
+                p.drawText(r, Qt.AlignmentFlag.AlignCenter, self._items[i][0])
+        if self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(qcolor("accent" if self._floating else "frame"), 2))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 5, 5)
+        p.end()
 
 
-# --- Selector desplegable con flecha dibujada -------------------------------
+class Swatch(QAbstractButton):
+    """Muestra de color. Al elegirla se encoge y aparece un anillo."""
+
+    def __init__(self, tip: str, brush: QBrush | None = None, round_: bool = True, slash: bool = False,
+                 parent: QWidget | None = None):
+        super().__init__(parent)
+        self._brush, self._round, self._slash = brush, round_, slash
+        self.setCheckable(True)
+        self.setFixedSize(28, 28)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # no interrumpe el texto que se está escribiendo
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+        self._ring = Tween(self, lambda _v: self.update(), FAST)
+        self.toggled.connect(lambda on: self._ring.go(float(on)))
+
+    def set_brush(self, brush: QBrush | None) -> None:
+        """Sin pincel: todos los colores («otro color»)."""
+        self._brush = brush
+        self.update()
+
+    def _shape(self, p: QPainter, r: QRectF) -> None:
+        if self._round:
+            p.drawEllipse(r)
+        else:
+            p.drawRoundedRect(r, 4, 4)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        t = self._ring.value
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        c = QPointF(14, 14)
+        side = 20 * (1 - 0.28 * t)
+        r = QRectF(0, 0, side, side)
+        r.moveCenter(c)
+        brush = self._brush
+        if brush is None:
+            wheel = QConicalGradient(c, 90)
+            for i, tone in enumerate(("#FF3B4E", "#AF52DE", "#0A84FF", "#34C759", "#FFD60A", "#FF3B4E")):
+                wheel.setColorAt(i / 5, QColor(tone))
+            brush = QBrush(wheel)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#FFFFFF"))
+        self._shape(p, r)
+        if brush.gradient() is not None and self._brush is not None:
+            p.save()
+            p.translate(r.topLeft())
+            p.scale(side, side)  # los degradados de las muestras van de 0 a 1
+            p.setBrush(brush)
+            p.drawRoundedRect(QRectF(0, 0, 1, 1), 4 / side, 4 / side)
+            p.restore()
+        else:
+            p.setBrush(brush)
+            self._shape(p, r)
+        if self._slash:
+            p.save()
+            p.setPen(QPen(QColor("#C9252B"), 1.8))
+            p.drawLine(r.bottomLeft() + QPointF(2.5, -2.5), r.topRight() + QPointF(-2.5, 2.5))
+            p.restore()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, 100) if theme.is_dark() else QColor(0, 0, 0, 90), 1))
+        self._shape(p, r.adjusted(0.5, 0.5, -0.5, -0.5))
+        if t > 0:
+            p.setOpacity(t)
+            p.setPen(QPen(qcolor("text"), 2.5))
+            self._shape(p, QRectF(3.2, 3.2, 21.6, 21.6))
+        elif self.underMouse():
+            p.setPen(QPen(qcolor("control"), 1.5))
+            self._shape(p, QRectF(2, 2, 24, 24))
+        p.end()
+
+
+# --- Desplegable ---------------------------------------------------------------------
 class ComboBox(QComboBox):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMaxVisibleItems(12)
         view = QListView(self)
-        view.setObjectName("delayOptions")
+        view.setObjectName("options")
         view.setUniformItemSizes(True)
         view.setMouseTracking(True)
         view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -238,151 +578,6 @@ class ComboBox(QComboBox):
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
         p = QPainter(self)
-        pm = icons.pixmap("chevron-down", COLORS["muted"] if self.isEnabled() else COLORS["dim"], 14, 2.0)
-        x = self.width() - 24
-        y = (self.height() - 14) // 2
-        p.drawPixmap(x, y, pm)
+        pm = icons.pixmap("chevron-down", "text2" if self.isEnabled() else "off", 14, 2.0)
+        p.drawPixmap(self.width() - 24, (self.height() - 14) // 2, pm)
         p.end()
-
-
-class HotkeyChip(QLabel):
-    def __init__(self, text: str = "", parent: QWidget | None = None):
-        super().__init__(text, parent)
-        self.setObjectName("hotkeyChip")
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-
-    def set_combo(self, combo: str) -> None:
-        self.setText(combo.replace("+", " + "))
-
-    def set_enabled_state(self, enabled: bool) -> None:
-        self.setProperty("disabled", "false" if enabled else "true")
-        repolish(self)
-
-
-# --- Miniaturas -------------------------------------------------------------
-def rounded_thumbnail(path: str, w: int, h: int, radius: int = 8, dpr: float = 2.0) -> QPixmap:
-    """Miniatura «cover» (parte superior) con esquinas redondeadas."""
-    tw, th = int(round(w * dpr)), int(round(h * dpr))
-    out = QPixmap(tw, th)
-    out.fill(Qt.GlobalColor.transparent)
-    p = QPainter(out)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-    clip = QPainterPath()
-    clip.addRoundedRect(QRectF(0, 0, tw, th), radius * dpr, radius * dpr)
-    p.setClipPath(clip)
-    p.fillRect(0, 0, tw, th, QColor("#0B0E15"))
-    drawn = False
-    try:
-        reader = QImageReader(path)
-        reader.setAutoTransform(True)
-        size = reader.size()
-        if size.isValid() and size.width() > 0 and size.height() > 0:
-            scale = max(tw / size.width(), th / size.height())
-            sw = max(tw, int(math.ceil(size.width() * scale)))
-            sh = max(th, int(math.ceil(size.height() * scale)))
-            reader.setScaledSize(QSize(sw, sh))
-            img = reader.read()
-            if not img.isNull():
-                x = (img.width() - tw) // 2
-                p.drawImage(QRectF(0, 0, tw, th), img, QRectF(x, 0, tw, th))
-                drawn = True
-    except Exception:
-        drawn = False
-    if not drawn:
-        # Marcador de posición con el icono de imagen
-        pm = icons.pixmap("image", COLORS["dim"], 28, 1.7)
-        p.drawPixmap(int((tw - pm.width()) / 2), int((th - pm.height()) / 2), pm)
-    p.end()
-    out.setDevicePixelRatio(dpr)
-    return out
-
-
-class RecentCard(ClickableFrame):
-    """Tarjeta de una captura reciente."""
-
-    open_requested = Signal(str)
-    copy_requested = Signal(str)
-    folder_requested = Signal(str)
-    export_requested = Signal(str, str)
-    print_requested = Signal(str)
-    text_requested = Signal(str)
-    qr_requested = Signal(str)
-    pin_requested = Signal(str)
-    join_requested = Signal(str)
-    delete_requested = Signal(str)
-
-    THUMB_W, THUMB_H = 168, 98
-
-    def __init__(self, entry: dict, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.entry = entry
-        self.path = str(entry.get("path", ""))
-        self.setObjectName("recentCard")
-        self.setFixedWidth(self.THUMB_W + 16)
-        self.setFixedHeight(self.THUMB_H + 72)
-        self.setToolTip(f"{self.path}\n{entry.get('title') or ''}".strip())
-        self.clicked.connect(lambda: self.open_requested.emit(self.path))
-        self.right_clicked.connect(self._show_menu)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(5)
-        thumb = QLabel(self)
-        thumb.setFixedSize(self.THUMB_W, self.THUMB_H)
-        self.is_video = entry.get("kind") == "video"
-        pixmap = rounded_thumbnail(str(entry.get("thumb") or self.path), self.THUMB_W, self.THUMB_H, 8, 2.0)
-        if self.is_video:
-            p = QPainter(pixmap)
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(10, 13, 20, 190))
-            p.drawEllipse(QPointF(self.THUMB_W / 2, self.THUMB_H / 2), 19, 19)
-            p.drawPixmap(self.THUMB_W // 2 - 10, self.THUMB_H // 2 - 10, icons.pixmap("play", "#FFFFFF", 20))
-            p.end()
-        thumb.setPixmap(pixmap)
-        thumb.setStyleSheet("background: transparent;")
-        lay.addWidget(thumb)
-
-        label = str(entry.get("label") or "Captura")
-        title = str(entry.get("title") or "").strip()
-        if title and entry.get("kind") in ("browser_page", "document"):
-            label = title
-        name = make_label("", "recentName", self)
-        name.setText(name.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, self.THUMB_W))
-        lay.addWidget(name)
-
-        w, h = entry.get("width", 0), entry.get("height", 0)
-        meta_bits = []
-        if self.is_video:
-            seconds = int(entry.get("duration") or 0)
-            meta_bits.append(f"{seconds // 60:02d}:{seconds % 60:02d}")
-            w = h = 0
-        if w and h:
-            meta_bits.append(f"{w} × {h}")
-        when = format_when(entry.get("created"))
-        if when:
-            meta_bits.append(when)
-        meta = make_label(" · ".join(meta_bits), "recentMeta", self)
-        lay.addWidget(meta)
-
-    def _show_menu(self, global_pos) -> None:
-        menu = QMenu(self)
-        menu.addAction(icons.icon("zoom", "#DCE3F5", 16), "Reproducir" if self.is_video else "Abrir y editar", lambda: self.open_requested.emit(self.path))
-        menu.addAction(icons.icon("copy", "#DCE3F5", 16), "Copiar vídeo" if self.is_video else "Copiar imagen", lambda: self.copy_requested.emit(self.path))
-        if not self.is_video:
-            menu.addAction(icons.icon("pin", "#DCE3F5", 16), "Fijar en pantalla", lambda: self.pin_requested.emit(self.path))
-            menu.addAction(icons.icon("join", "#DCE3F5", 16), "Unir con otras…", lambda: self.join_requested.emit(self.path))
-            menu.addAction(icons.icon("ocr", "#DCE3F5", 16), "Copiar texto…", lambda: self.text_requested.emit(self.path))
-            menu.addAction(icons.icon("qr", "#DCE3F5", 16), "Leer código QR…", lambda: self.qr_requested.emit(self.path))
-        menu.addAction(icons.icon("folder", "#DCE3F5", 16), "Abrir carpeta", lambda: self.folder_requested.emit(self.path))
-        menu.addSeparator()
-        sub = menu.addMenu(icons.icon("export", "#DCE3F5", 16), "Exportar como")
-        for ext, name in (VIDEO_FORMATS if self.is_video else IMAGE_FORMATS).items():
-            sub.addAction(f"{name} (*{ext})", lambda e=ext: self.export_requested.emit(self.path, e))
-        if not self.is_video:
-            menu.addAction(icons.icon("print", "#DCE3F5", 16), "Imprimir…", lambda: self.print_requested.emit(self.path))
-        menu.addSeparator()
-        menu.addAction(icons.icon("trash", "#FFB0BA", 16), "Eliminar", lambda: self.delete_requested.emit(self.path))
-        menu.exec(global_pos)

@@ -9,8 +9,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QProgressBar, QVBoxLayout, QWidget
 
-from .. import config, exporter, winapi
-from . import dialogs
+from .. import config, exporter
+from . import dialogs, theme
 from .widgets import make_button, make_label
 
 
@@ -26,13 +26,11 @@ class _ProgressDialog(QDialog):
         lay.addWidget(make_label(f"Exportando {name}…", None, self, wrap=True))
         self.bar = QProgressBar(self)
         self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(8)
-        self.bar.setStyleSheet("QProgressBar { background: #232B40; border: none; border-radius: 4px; }"
-                               "QProgressBar::chunk { background: #6C7BFF; border-radius: 4px; }")
+        self.bar.setFixedHeight(6)
         lay.addWidget(self.bar)
         foot = QHBoxLayout()
         foot.addStretch(1)
-        btn = make_button("Cancelar", "secondaryBtn", parent=self)
+        btn = make_button("Cancelar", "tinted", parent=self)
         btn.clicked.connect(self.reject)
         foot.addWidget(btn)
         lay.addLayout(foot)
@@ -43,7 +41,7 @@ class _ProgressDialog(QDialog):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        winapi.set_dark_titlebar(int(self.winId()))
+        theme.titlebar(self)
 
 
 class _Job(QObject):

@@ -8,11 +8,13 @@ from PIL import Image
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QImage
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QMenu
 
 import test_compose
 import test_pictures
 from easy_capture import edits, hdr, screen_capture, winapi
 from easy_capture.ui import editor
+from easy_capture.ui.editor_tools import CROP_RATIOS
 
 ann = test_compose.ann
 
@@ -45,7 +47,7 @@ class CoverTests(test_pictures.Base):
         for tool in ("redact", "pixelate", "blur"):
             with self.subTest(tool):
                 self.ed._select_tool(tool)
-                self.ed.cover_group.button(1).click()
+                self.ed._cover_bar.setCurrentIndex(1)
                 self.drag((100, 100), (200, 200))
                 self.drag((250, 100), (300, 150))
                 keep = [editor.ann_rect(a).toAlignedRect() for a in self.cv.annotations]
@@ -68,13 +70,13 @@ class CoverTests(test_pictures.Base):
                 self.cv.undo()
                 self.cv.undo()
                 self.assertEqual(self.ed._flat(), self.original)
-                self.ed.cover_group.button(0).click()
+                self.ed._cover_bar.setCurrentIndex(0)
 
     def test_switch_side_of_selection(self):
         self.cv._add(ann("redact", 100, 100, 200, 200))
         QTest.mouseClick(self.cv, Qt.LeftButton, Qt.NoModifier, self.at(150, 150))
         self.assertTrue(self.ed._cover_bar.isVisible())
-        self.ed.cover_group.button(1).click()
+        self.ed._cover_bar.setCurrentIndex(1)
         self.assertEqual(self.pixel(10, 10), "#111111")
         self.assertNotEqual(self.pixel(151, 150), "#111111")
         self.cv.undo()
@@ -128,7 +130,7 @@ class CropRatioTests(test_pictures.Base):
         whole = QRectF(self.cv.image.rect()).adjusted(-0.01, -0.01, 0.01, 0.01)
         start = QRectF(150, 100, 80, 60)
         for (name, ratio), part, dx, dy in itertools.product(
-                editor.CROP_RATIOS[1:], ("l", "r", "t", "b", "lt", "rt", "lb", "rb"), (-500, -90, 5, 500), (-500, -70, 6, 500)):
+                CROP_RATIOS[1:], ("l", "r", "t", "b", "lt", "rt", "lb", "rb"), (-500, -90, 5, 500), (-500, -70, 6, 500)):
             self.cv.crop_ratio = ratio
             box = QRectF(0, 0, start.height() * ratio, start.height())
             box.moveCenter(start.center())
@@ -194,11 +196,11 @@ class ArrangeTests(test_pictures.Base):
         self.cv._add({**ann("rect", 50, 50, 150, 150, fill="same")})
         opened = []
 
-        class Menu(editor.QMenu):
+        class Menu(QMenu):
             def exec(self, _pos):
                 opened.append([a.text().split("\t")[0] for a in self.actions() if a.text()])
 
-        with patch.object(editor, "QMenu", Menu):
+        with patch.object(editor, "make_menu", Menu):
             for x, y in ((100, 100), (300, 250)):
                 pos = self.cv.mapTo(self.ed, self.at(x, y))
                 self.ed.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, pos))

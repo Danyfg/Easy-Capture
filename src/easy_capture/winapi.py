@@ -416,8 +416,8 @@ def set_window_topmost(hwnd: int) -> None:
     user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
 
-def set_dark_titlebar(hwnd: int, dark: bool = True) -> None:
-    """Barra de título oscura (Windows 10 1809+ / Windows 11)."""
+def set_titlebar(hwnd: int, dark: bool, back: str = "", text: str = "") -> None:
+    """Barra de título clara u oscura (Windows 10 1809+). En Windows 11, además, con esos colores."""
     try:
         value = ctypes.c_int(1 if dark else 0)
         for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (nuevo y antiguo)
@@ -427,6 +427,14 @@ def set_dark_titlebar(hwnd: int, dark: bool = True) -> None:
     try:
         corner = ctypes.c_int(2)  # DWMWCP_ROUND (Windows 11)
         dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), ctypes.sizeof(corner))
+        for attr, color in ((35, back), (36, text)):  # DWMWA_CAPTION_COLOR y DWMWA_TEXT_COLOR (Windows 11)
+            if color:
+                bgr = ctypes.c_uint(int(color[5:7] + color[3:5] + color[1:3], 16))
+                dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(bgr), ctypes.sizeof(bgr))
+        if user32.IsWindowVisible(hwnd):  # Windows 10 no la repinta hasta que cambia de activa a inactiva
+            active = user32.GetForegroundWindow() == hwnd
+            for state in (not active, active):
+                user32.SendMessageW(hwnd, 0x0086, int(state), 0)  # WM_NCACTIVATE
     except Exception:
         pass
 

@@ -19,6 +19,7 @@ datas = [
     (str(ASSETS / "icon.ico"), "assets"),
     (str(ASSETS / "icon.png"), "assets"),
     (str(ASSETS / "shutter.wav"), "assets"),
+    (str(ASSETS / "practica.png"), "assets"),
 ]
 
 

@@ -50,6 +50,7 @@ class Settings:
     capture_browser: str = "auto"  # auto | chrome | edge | brave | vivaldi | opera
     debug_port: int = 9222
     confirm_delete: bool = True
+    theme: str = "system"  # system (como Windows) | light | dark
     show_toast: bool = True
     include_cursor: bool = False  # que salga el puntero del ratón
     region_adjust: bool = True  # retocar la zona antes de guardar; si no, se captura al soltar
@@ -69,6 +70,8 @@ class Settings:
         last = self.last_region
         if not (isinstance(last, (list, tuple)) and len(last) == 4 and all(isinstance(v, int) for v in last)):
             self.last_region = None
+        if self.theme not in ("system", "light", "dark"):
+            self.theme = "system"
         if not self.output_dir:
             self.output_dir = str(paths.default_output_dir())
         merged = dict(DEFAULT_HOTKEYS)

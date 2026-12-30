@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QCursor, QPainter
 
 from .overlay import ARROWS, RegionOverlay
 
+
 def color_texts(color: QColor) -> tuple[str, str]:
     """(HEX, RGB)"""
     return color.name().upper(), f"rgb({color.red()}, {color.green()}, {color.blue()})"
@@ -67,13 +68,16 @@ class ColorOverlay(RegionOverlay):
             step = 10 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
             self._set_pixel(self._pixel[0] + dx * step, self._pixel[1] + dy * step)
 
+    def _hint(self) -> str:
+        return "Clic: copiar el color  ·  Flechas: afinar  ·  Mayús: de 10 en 10  ·  Esc: cancelar"
+
     # --- pintura ------------------------------------------------------------
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         # Sin oscurecer: los colores tienen que verse como son
         p.drawImage(QRectF(0, 0, self._logical_w, self._logical_h), self._qimg)
-        self._paint_pill(p, "Clic para copiar el color   ·   Flechas para afinar   ·   Esc para cancelar")
+        self._paint_bar(p)
         if self._pixel:
             color = self.color()
             self._paint_loupe(p, *self._pixel, color, *color_texts(color))

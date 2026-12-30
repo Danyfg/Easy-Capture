@@ -1,6 +1,6 @@
-"""Propuestas de icono de Easy Capture: la A es la que usa la aplicación.
+"""Primeras propuestas de icono de Easy Capture (la aplicación usa la E, de draw2.py).
 
-render(k, n) dibuja la opción a, b, c o d a n píxeles. tools/make_assets.py lo usa para crear assets/icon.*
+render(k, n) dibuja la opción a, b, c o d a n píxeles.
 Uso:  python design/logo/draw.py   (regenera los PNG y comparativa.png)
 """
 from pathlib import Path

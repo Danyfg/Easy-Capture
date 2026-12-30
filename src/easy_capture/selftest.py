@@ -33,6 +33,7 @@ def run_selftest() -> int:
         ("icono", paths.app_icon_path()),
         ("logotipo", paths.app_logo_path()),
         ("sonido", paths.resource_path("assets", "shutter.wav")),
+        ("imagen de práctica", paths.resource_path("assets", "practica.png")),
     )
     for label, p in recursos:
         try:

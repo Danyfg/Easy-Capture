@@ -1,4 +1,4 @@
-"""Genera los recursos de Easy Capture: assets/icon.png, assets/icon.ico y assets/shutter.wav.
+"""Genera los recursos de Easy Capture: assets/icon.png, icon.ico, shutter.wav y practica.png.
 
 Uso:  python tools/make_assets.py
 """
@@ -14,13 +14,16 @@ import wave
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "assets")
 
-LOGO = "a"  # opción elegida de design/logo (a, b, c o d)
+LOGO = "e"  # opción elegida de design/logo (de la a a la d, en draw.py; de la e a la g, en draw2.py)
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
 
 def make_icon():
     sys.path.insert(0, os.path.join(ROOT, "design", "logo"))
-    from draw import render
+    if LOGO in "abcd":
+        from draw import render
+    else:
+        from draw2 import render
 
     os.makedirs(ASSETS, exist_ok=True)
     # Cada tamaño se dibuja aparte: los pequeños llevan trazos más gruesos
@@ -28,6 +31,48 @@ def make_icon():
     images[-1].save(os.path.join(ASSETS, "icon.png"))
     images[-1].save(os.path.join(ASSETS, "icon.ico"), format="ICO", sizes=[(n, n) for n in SIZES], append_images=images[:-1])
     print("iconos generados en", ASSETS)
+
+
+def make_practice():
+    """Imagen inventada para practicar con el editor desde los tutoriales: datos, un gráfico y un código QR."""
+    import zxingcpp
+    from PIL import Image, ImageDraw, ImageFont
+
+    def font(size, bold=False):
+        return ImageFont.truetype("seguisb.ttf" if bold else "segoeui.ttf", size)
+
+    ink, soft, green = "#17251C", "#5B665F", "#1E5B3A"
+    im = Image.new("RGB", (1040, 680), "#FFFFFF")
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 0, 1040, 92), fill=green)
+    d.text((40, 24), "Taller de huerto en casa", font=font(32, True), fill="#FFFFFF")
+    d.text((1000, 34), "Ficha de inscripción", font=font(20), fill="#D5E6DB", anchor="ra")
+    fields = (("Nombre", "Lucía Ejemplo Prado"), ("Correo", "lucia@ejemplo.com"), ("Teléfono", "600 123 456"),
+              ("Dirección", "Calle Ejemplo, 12"), ("Tarjeta", "4000 0000 0000 0002"), ("Contraseña", "lechuga-2026"))
+    for i, (name, value) in enumerate(fields):
+        y = 128 + i * 50
+        d.text((40, y), f"{name}:", font=font(21), fill=soft)
+        d.text((190, y), value, font=font(21, True), fill=ink)
+        d.line((40, y + 40, 560, y + 40), fill="#E1E6E2")
+    d.text((40, 462), "Trae guantes y una maceta de al menos veinte centímetros.", font=font(20), fill=ink)
+    d.text((40, 496), "Empezamos el sábado a las diez, junto a la fuente.", font=font(20), fill=ink)
+    d.rounded_rectangle((40, 560, 260, 616), 8, fill="#C8643B")
+    d.text((150, 588), "Confirmar plaza", font=font(20, True), fill="#FFFFFF", anchor="mm")
+    d.rounded_rectangle((620, 124, 1000, 396), 10, fill="#EDF3E8")
+    d.text((644, 140), "Plantas por semana", font=font(20, True), fill=ink)
+    for i, n in enumerate((3, 5, 4, 8, 11)):
+        x = 652 + i * 68
+        d.rectangle((x, 356 - n * 14, x + 44, 356), fill="#C8643B" if n == 11 else "#3C8F6B")
+        d.text((x + 22, 352 - n * 14), str(n), font=font(17, True), fill=ink, anchor="mb")
+        d.text((x + 22, 362), f"S{i + 1}", font=font(16), fill=soft, anchor="ma")
+    code = zxingcpp.create_barcode("https://example.com/huerto", zxingcpp.BarcodeFormat.QRCode)
+    qr = Image.fromarray(zxingcpp.write_barcode_to_image(code)).convert("L")
+    k = 170 // qr.width
+    im.paste(qr.resize((qr.width * k, qr.height * k), Image.Resampling.NEAREST), (620, 436))
+    d.text((830, 500), "Escanea el código", font=font(20, True), fill=ink)
+    d.text((830, 530), "para ver el programa.", font=font(18), fill=soft)
+    im.quantize(64, dither=Image.Dither.NONE).save(os.path.join(ASSETS, "practica.png"), optimize=True)
+    print("imagen de práctica generada en", ASSETS)
 
 
 def make_shutter_wav():
@@ -74,4 +119,5 @@ def make_shutter_wav():
 
 if __name__ == "__main__":
     make_icon()
+    make_practice()
     make_shutter_wav()

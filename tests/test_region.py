@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from easy_capture import app as app_module, capture_service, config, screen_capture, winapi
 from easy_capture.screen_capture import DesktopShot
 from easy_capture.ui.overlay import RegionOverlay, RegionSelector, target_chain
-from easy_capture.ui.settings_dialog import SettingsDialog
 
 W, H = 1600, 900
 WINDOW, PANE, BEHIND = (100, 100, 900, 700), (120, 200, 600, 600), (50, 50, 1500, 850)
@@ -198,7 +197,7 @@ class RegionTests(unittest.TestCase):
             self.mouse(ov, QEvent.MouseMove, 300, 301)
             ov.grab()
             self.assertEqual(loupe.call_args.args[1:3], (300, 301))
-            self.assertEqual(loupe.call_args.args[4:], ("#4060A0", "X 300   Y 301"))
+            self.assertEqual(loupe.call_args.args[4:], ("#4060A0", "300, 301"))
             self.drag(ov, (400, 300), (499, 399))
             loupe.reset_mock()
             ov.grab()
@@ -264,18 +263,6 @@ class ActionTests(unittest.TestCase):
             app_module.EasyCaptureApp._on_capture_finished(app, out)
             self.assertEqual((app.open_editor.call_count, app.toasts.show_capture.call_count,
                               app.toasts.show_info.call_count), (opened, toast, info), action)
-
-    def test_settings(self):
-        with patch.object(winapi, "is_autostart_enabled", return_value=False):
-            dialog = SettingsDialog(config.Settings(hotkeys_enabled=False))
-        self.addCleanup(dialog.deleteLater)
-        self.assertFalse(dialog.sw_cursor.isChecked())
-        dialog.sw_cursor.setChecked(True)
-        dialog.sw_adjust.setChecked(False)
-        dialog.sw_loupe.setChecked(False)
-        dialog._on_save()
-        s = dialog.result_settings()
-        self.assertEqual((s.include_cursor, s.region_adjust, s.region_loupe), (True, False, False))
 
 
 class WindowsTests(unittest.TestCase):

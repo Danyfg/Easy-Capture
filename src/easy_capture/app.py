@@ -10,8 +10,8 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QGuiApplication, QIcon, QImage, QKeySequence
+from PySide6.QtCore import QMimeData, QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QImage
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QSystemTrayIcon
 
@@ -20,7 +20,7 @@ from .capture_service import CaptureOutcome
 from .hotkeys import HotkeyManager
 from .ui import dialogs
 from .ui import icons as ui_icons
-from .ui import theme
+from .ui import motion, theme
 from .ui.color_picker import ColorOverlay, color_texts
 from .ui.editor import (
     PICTURE_FILTER, EditorWindow, _send_to_recycle_bin, load_qimage, picture_from_mime, qimage_to_pil,
@@ -32,8 +32,8 @@ from .ui.overlay import RegionSelector
 from .ui.pin import PinManager
 from .ui.reading import QrDialog, ReadTask, TextDialog
 from .ui.recording import RecordBar, RecordDialog, RegionFrame
-from .ui.settings_dialog import SettingsDialog
 from .ui.toast import ToastManager
+from .ui.widgets import make_menu, menu_icon
 from .video_recorder import Recorder, RecorderError, RecordingResult, preload
 
 CAPTURE_KINDS = ("browser_page", "region", "freeform", "fullscreen", "window", "video", "color")
@@ -136,6 +136,10 @@ class EasyCaptureApp(QObject):
         self.mode_launched.connect(self._on_mode_launched)
         self.recording_finished.connect(self._on_recording_finished)
 
+        theme.notifier.changed.connect(self._theme_changed)
+        hints = QGuiApplication.styleHints()
+        hints.colorSchemeChanged.connect(lambda _scheme: self.settings.theme == "system" and self._apply_theme())
+
         self.register_hotkeys(update_ui=False)
         self.window.refresh(self.settings, self.hotkey_failures)
         self.window.set_recent(config.load_history())
@@ -156,8 +160,15 @@ class EasyCaptureApp(QObject):
             return None
         tray = QSystemTrayIcon(self.app_icon, self)
         tray.setToolTip("Easy Capture — capturas y páginas completas")
-        menu = QMenu()
-        act_open = menu.addAction(ui_icons.icon("camera", "#DCE3F5", 16), "Abrir Easy Capture")
+        menu = make_menu()
+        self._tray_icons: list[tuple[QAction, str]] = []
+
+        def add(icon_name: str, text: str) -> QAction:
+            action = menu.addAction(menu_icon(icon_name), text)
+            self._tray_icons.append((action, icon_name))
+            return action
+
+        act_open = add("camera", "Abrir Easy Capture")
         act_open.triggered.connect(self.show_window)
         menu.addSeparator()
         for kind, label, icon_name in (
@@ -167,26 +178,28 @@ class EasyCaptureApp(QObject):
             ("window", "Capturar ventana activa", "window"),
             ("scroll", "Pantalla con scroll", "page"),
         ):
-            act = menu.addAction(ui_icons.icon(icon_name, "#DCE3F5", 16), label)
+            act = add(icon_name, label)
             act.triggered.connect(lambda _=False, k=kind: self.request_capture(k))
-        self._tray_video_action = menu.addAction(ui_icons.icon("video", "#DCE3F5", 16), "Grabar vídeo…")
+        self._tray_video_action = add("video", "Grabar vídeo…")
         self._tray_video_action.triggered.connect(self.toggle_recording)
-        act_color = menu.addAction(ui_icons.icon("dropper", "#DCE3F5", 16), "Cuentagotas")
+        act_color = add("dropper", "Cuentagotas")
         act_color.triggered.connect(lambda: self.request_capture("color"))
         menu.addSeparator()
-        act_image = menu.addAction(ui_icons.icon("image", "#DCE3F5", 16), "Abrir una imagen…")
+        act_image = add("image", "Abrir una imagen…")
         act_image.triggered.connect(self.open_image)
-        act_paste = menu.addAction(ui_icons.icon("copy", "#DCE3F5", 16), "Editar la imagen copiada")
+        act_paste = add("copy", "Editar la imagen copiada")
         act_paste.triggered.connect(self.open_clipboard_image)
         menu.addSeparator()
-        self._tray_mode_action = menu.addAction(ui_icons.icon("sparkle", "#C9D5FF", 16), "Abrir modo captura")
+        self._tray_mode_action = add("sparkle", "Abrir modo captura")
         self._tray_mode_action.triggered.connect(self._toggle_capture_browser)
-        act_folder = menu.addAction(ui_icons.icon("folder", "#DCE3F5", 16), "Abrir carpeta de capturas")
+        act_folder = add("folder", "Abrir carpeta de capturas")
         act_folder.triggered.connect(self.open_folder)
-        act_settings = menu.addAction(ui_icons.icon("settings", "#DCE3F5", 16), "Ajustes…")
+        act_guide = add("book", "Tutoriales")
+        act_guide.triggered.connect(self.open_guide)
+        act_settings = add("settings", "Ajustes…")
         act_settings.triggered.connect(self.open_settings)
         menu.addSeparator()
-        act_quit = menu.addAction(ui_icons.icon("close", "#DCE3F5", 16), "Salir")
+        act_quit = add("close", "Salir")
         act_quit.triggered.connect(self.quit_app)
         tray.setContextMenu(menu)
         tray.activated.connect(self._on_tray_activated)
@@ -242,8 +255,18 @@ class EasyCaptureApp(QObject):
             self.window.refresh(self.settings, self.hotkey_failures)
         return failures
 
-    def _test_hotkeys(self, mapping: dict[str, str]) -> dict[str, str]:
-        return self.hotkeys.register(mapping)
+    def pause_hotkeys(self, paused: bool) -> None:
+        """Mientras se elige un atajo nuevo, los que ya hay no capturan nada."""
+        if paused:
+            self.hotkeys.clear()
+        else:
+            self.register_hotkeys()
+
+    def try_hotkeys(self, mapping: dict[str, str]) -> dict[str, str]:
+        """Los que no se podrían usar porque otro programa los tiene ocupados."""
+        failures = self.hotkeys.register(mapping)
+        self.hotkeys.clear()
+        return failures
 
     def _on_hotkey(self, action: str) -> None:
         if action not in CAPTURE_KINDS:
@@ -255,43 +278,35 @@ class EasyCaptureApp(QObject):
     def open_settings(self) -> None:
         if self.region_selector.active:
             return
-        parent = self.window if self.window.isVisible() else None
-        dlg = SettingsDialog(self.settings, hotkey_tester=self._test_hotkeys, parent=parent)
-        accepted = dlg.exec() == QDialog.DialogCode.Accepted
-        new_settings = dlg.result_settings() if accepted else None
-        if new_settings is not None:
-            startup_error = dlg.startup_error()
-            self._apply_settings(new_settings)
-            if startup_error:
-                dialogs.show_warning(parent or self.window, "Inicio con Windows", startup_error)
-            if self.hotkey_failures:
-                names = "\n".join(
-                    f"  • {config.HOTKEY_LABELS.get(a, a)}: {c}" for a, c in self.hotkey_failures.items()
-                )
-                dialogs.show_warning(
-                    parent or self.window, "Atajos no disponibles",
-                    "Estos atajos no se pudieron registrar porque otra aplicación los está usando:\n\n" + names,
-                )
-        else:
-            # Restaurar los atajos originales (el diálogo pudo haber probado otros)
-            self.register_hotkeys(update_ui=False)
-            self.window.refresh(self.settings, self.hotkey_failures)
+        self.show_window()
+        self.window.show_settings()
 
-    def _apply_settings(self, new_settings: config.Settings) -> None:
-        old = self.settings
-        self.settings = new_settings
+    def open_guide(self) -> None:
+        if self.region_selector.active:
+            return
+        self.show_window()
+        self.window.show_guide()
+
+    def update_settings(self, **changes) -> None:
+        """Cambia y guarda los ajustes indicados."""
+        self.settings = replace(self.settings, **changes)
         for editor in self._editors.values():
-            editor.settings = new_settings
+            editor.settings = self.settings
         self.save_settings()
-        if new_settings.output_dir != old.output_dir:
-            try:
-                Path(new_settings.output_dir).mkdir(parents=True, exist_ok=True)
-            except Exception:
-                pass
-        self.register_hotkeys(update_ui=False)
+        if "hotkeys" in changes or "hotkeys_enabled" in changes:
+            self.register_hotkeys(update_ui=False)
         self.window.refresh(self.settings, self.hotkey_failures)
-        self.window.set_recent(config.load_history())
-        self.window.set_status("Ajustes guardados.", "ok")
+        if "theme" in changes:
+            self._apply_theme()
+
+    def _apply_theme(self) -> None:
+        motion.swap(self.window.root, lambda: theme.apply(self.qapp, self.settings.theme))
+
+    def _theme_changed(self) -> None:
+        self.window.sync_theme()
+        if self._tray is not None:
+            for action, icon_name in self._tray_icons:
+                action.setIcon(menu_icon(icon_name))
 
     # --- navegador en modo captura -------------------------------------------------
     def _toggle_capture_browser(self) -> None:
@@ -722,6 +737,16 @@ class EasyCaptureApp(QObject):
             image = QImage()
         self._open_picture(image, os.path.basename(path), f"No se pudo abrir «{os.path.basename(path)}» como imagen.")
 
+    def open_practice(self) -> None:
+        """La imagen inventada de los tutoriales; si ya se abrió, se sigue con esa copia."""
+        title = "Imagen de práctica"
+        used = next((e["path"] for e in config.load_history() if e.get("title") == title and os.path.exists(e["path"])), "")
+        if used:
+            self.open_editor(used)
+        else:
+            self._open_picture(QImage(str(paths.resource_path("assets", "practica.png"))), title,
+                               "No se encuentra la imagen de práctica.")
+
     def open_clipboard_image(self) -> None:
         image = picture_from_mime(self.qapp.clipboard().mimeData())
         self._open_picture(framing.flatten(image) if image is not None else QImage(), "",
@@ -760,18 +785,22 @@ class EasyCaptureApp(QObject):
         self.window.set_status("Imagen copiada al portapapeles" if ok else "No se pudo copiar la imagen al portapapeles.",
                                "ok" if ok else "error")
 
-    def join_captures(self, first: str = "") -> None:
-        """Elige varias capturas y las une en una nueva."""
+    def join_captures(self, chosen: str | list[str] = "", options: dict | None = None) -> None:
+        """Ventana para elegir varias capturas, con todas las opciones, y unirlas en una nueva."""
         if self._busy:
             return
-        dialog = JoinDialog(config.load_history(), first, self.window)
+        dialog = JoinDialog(config.load_history(), chosen, self.window, options)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         files, options = list(dialog.chosen), dialog.options()
         dialog.deleteLater()
-        if not accepted or self._busy:
+        if accepted:
+            self.join_files(files, options)
+
+    def join_files(self, files: list[str], options: dict) -> None:
+        if self._busy:
             return
         self._set_busy(True)
-        self.window.set_status("Uniendo las capturas…", "ok")
+        self.window.set_status("Uniendo las capturas…", "busy")
         settings = replace(self.settings)
         threading.Thread(
             target=lambda: self.capture_finished.emit(capture_service.join_captures(files, options, settings, _log)),
@@ -1131,8 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
     # Textos propios de Qt en español (botones Sí/No/Aceptar/Cancelar, menús contextuales...)
     install_spanish_translations(qapp)
     try:
-        qapp.setStyleSheet(theme.build_qss())
-        qapp.setFont(QFont(theme.preferred_font(), 10))
+        theme.apply(qapp, config.load_settings().theme)
     except Exception:
         pass
 

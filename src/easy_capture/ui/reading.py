@@ -9,8 +9,9 @@ from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .. import qr, winapi
+from .. import qr
 from ..ocr import OcrError
+from . import theme
 from .widgets import make_button, make_label
 
 
@@ -44,10 +45,6 @@ class ReadTask(QObject):
         self._on_done(result, error)
 
 
-_BOX_QSS = ("QPlainTextEdit { background-color: #0A0D14; color: #EAF0FF; border: 1px solid #2A3350;"
-            " border-radius: 8px; padding: 8px; font-size: 11pt; }")
-
-
 class TextDialog(QDialog):
     def __init__(self, text: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -58,15 +55,14 @@ class TextDialog(QDialog):
         lay.setSpacing(12)
         lay.addWidget(make_label("Copia todo o selecciona solo la parte que necesites. "
                                  "Conviene repasarlo: el lector puede confundir alguna letra.",
-                                 "groupDesc", self, wrap=True))
+                                 "note", self, wrap=True))
         self.edit = QPlainTextEdit(text, self)
-        self.edit.setStyleSheet(_BOX_QSS)
         lay.addWidget(self.edit, 1)
         foot = QHBoxLayout()
         foot.addStretch(1)
-        close = make_button("Cerrar", "ghostBtn", parent=self)
+        close = make_button("Cerrar", "flat", parent=self)
         close.clicked.connect(self.reject)
-        self.btn_copy = make_button("Copiar todo", "primaryBtnSmall", "copy", "#FFFFFF", 16, self)
+        self.btn_copy = make_button("Copiar todo", "primary", "copy", self)
         self.btn_copy.setDefault(True)
         self.btn_copy.clicked.connect(self._copy)
         self.edit.selectionChanged.connect(self._selection_changed)
@@ -85,7 +81,7 @@ class TextDialog(QDialog):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        winapi.set_dark_titlebar(int(self.winId()))
+        theme.titlebar(self)
 
 
 class QrDialog(QDialog):
@@ -99,12 +95,14 @@ class QrDialog(QDialog):
         lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(12)
         lay.addWidget(make_label(f"{len(codes)} códigos encontrados" if many else "Contenido del código",
-                                 "groupTitle", self))
+                                 "heading", self))
         area = QScrollArea(self)
         area.setWidgetResizable(True)
+        area.setObjectName("plain")
         area.setFrameShape(QFrame.Shape.NoFrame)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         inside = QWidget()
+        inside.setObjectName("plain")
         rows = QVBoxLayout(inside)
         rows.setContentsMargins(0, 0, 6, 0)
         rows.setSpacing(16)
@@ -116,7 +114,7 @@ class QrDialog(QDialog):
         lay.addWidget(area, 1)
         foot = QHBoxLayout()
         foot.addStretch(1)
-        close = make_button("Cerrar", "ghostBtn", parent=self)
+        close = make_button("Cerrar", "flat", parent=self)
         close.clicked.connect(self.reject)
         foot.addWidget(close)
         lay.addLayout(foot)
@@ -127,19 +125,18 @@ class QrDialog(QDialog):
         col.setSpacing(8)
         text = QPlainTextEdit(code, self)
         text.setReadOnly(True)
-        text.setStyleSheet(_BOX_QSS)
         text.setFixedHeight(78)
         col.addWidget(text)
         line = QHBoxLayout()
         link = qr.web_link(code)
-        line.addWidget(make_label(f"Lleva a {qr.site(link)}" if link else "No es un enlace web", "groupDesc", self))
+        line.addWidget(make_label(f"Lleva a {qr.site(link)}" if link else "No es un enlace web", "note", self))
         line.addStretch(1)
-        copy = make_button("Copiar", "secondaryBtn", "copy", "#DCE3F5", 16, self)
+        copy = make_button("Copiar", "tinted", "copy", self)
         copy.clicked.connect(lambda: self._copy(code, copy))
         line.addWidget(copy)
         self.copy_buttons.append(copy)
         if link:
-            button = make_button("Abrir enlace", "primaryBtnSmall", "open", "#FFFFFF", 16, self)
+            button = make_button("Abrir enlace", "primary", "open", self)
             button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(link)))
             line.addWidget(button)
             self.open_buttons.append(button)
@@ -153,4 +150,4 @@ class QrDialog(QDialog):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        winapi.set_dark_titlebar(int(self.winId()))
+        theme.titlebar(self)

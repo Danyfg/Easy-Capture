@@ -14,7 +14,6 @@ from PySide6.QtWidgets import QApplication
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from easy_capture import capture_service, config, ocr, sensitive
 from easy_capture.ui import editor
-from easy_capture.ui.settings_dialog import SettingsDialog
 
 ALL = list(sensitive.TYPES)
 FAKE = [  # datos inventados
@@ -203,20 +202,6 @@ class Interface(unittest.TestCase):
             self.wait(ed.btn_hide.isEnabled)
             flat = editor.qimage_to_pil(editor.render_flat(ed.canvas.image, ed.canvas.annotations))
             self.assertNotIn("perez", ocr.read_text(flat))
-
-    def test_settings_round_trip(self):
-        start = config.Settings(output_dir=tempfile.gettempdir(), hotkeys_enabled=False, hide_skip=["bank"],
-                                hide_words=["Ana López"], hide_style="pixelate")
-        dialog = SettingsDialog(start)
-        self.assertTrue(dialog.hide_switches["ip"].isChecked())
-        self.assertFalse(dialog.hide_switches["bank"].isChecked())
-        dialog.sw_hide_auto.setChecked(True)
-        dialog.hide_switches["ip"].setChecked(False)
-        dialog.hide_words_edit.setText("Ana López, , Calle Mayor ")
-        dialog._on_save()
-        s = dialog.result_settings()
-        self.assertEqual((s.hide_auto, s.hide_skip, s.hide_words, s.hide_style),
-                         (True, ["bank", "ip"], ["Ana López", "Calle Mayor"], "pixelate"))
 
 
 if __name__ == "__main__":

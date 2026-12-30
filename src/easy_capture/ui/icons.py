@@ -5,9 +5,10 @@ import math
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 from .. import paths
+from . import theme
 
 
 def _rr(x: float, y: float, w: float, h: float, r: float) -> QPainterPath:
@@ -134,6 +135,12 @@ def _draw(name: str, p: QPainter) -> None:
         trazo((18.25, 5.75), (5.75, 18.25))
     elif name == "check":
         trazo((4, 12), (9.5, 17.5), (20, 6.5))
+    elif name == "chevron-right":
+        trazo((9, 5.75), (15.25, 12), (9, 18.25))
+    elif name == "book":
+        trazo((12, 6.75), (9.5, 4.75, 6.5, 4.5, 2.75, 4.75), (2.75, 18), (6.5, 17.75, 9.5, 18, 12, 20),
+              (14.5, 18, 17.5, 17.75, 21.25, 18), (21.25, 4.75), (17.5, 4.5, 14.5, 4.75, 12, 6.75), cerrar=True)
+        trazo((12, 6.75), (12, 20))
     elif name == "chevron-down":
         trazo((5.75, 9), (12, 15.25), (18.25, 9))
     elif name == "rect":
@@ -293,6 +300,15 @@ def _draw(name: str, p: QPainter) -> None:
         trazo((8.5, 4.5), (3.25, 9.75), (8.5, 15))
         trazo((3.25, 9.75), (15.5, 9.75), (22.5, 9.75, 22.5, 19.5, 15.5, 19.5), (11, 19.5))
         p.restore()
+    elif name in ("turn_left", "turn_right"):
+        p.save()
+        if name == "turn_right":
+            p.translate(24, 0)
+            p.scale(-1, 1)
+        caja(8.5, 10.5, 12.5, 10.5, 1.75)
+        trazo((15.5, 6.5), (15.5, 4, 13, 3.75), (7, 3.75), (3.75, 3.75, 3.75, 7), (3.75, 12.5))
+        trazo((0.75, 9.75), (3.75, 12.75), (6.75, 9.75))
+        p.restore()
     elif name == "save":
         trazo((3.75, 18.25), (3.75, 5.75), (3.75, 3.75, 5.75, 3.75),
               (15.75, 3.75), (20.25, 8.25), (20.25, 18.25), (20.25, 20.25, 18.25, 20.25),
@@ -322,12 +338,45 @@ def _draw(name: str, p: QPainter) -> None:
         trazo((4.5, 12), (19.5, 12))
         if name == "plus":
             trazo((12, 4.5), (12, 19.5))
+    elif name == "sun":
+        p.drawPath(_circle(12, 12, 4.25))
+        for i in range(8):
+            a = math.pi * i / 4
+            trazo(*[(12 + r * math.cos(a), 12 + r * math.sin(a)) for r in (7.5, 9.75)])
+    elif name == "moon":
+        trazo((20, 14.5), (15.5, 16.5, 9, 14, 9, 8.5), (9, 6.5, 9.5, 5, 10.25, 3.5),
+              (6, 4.25, 3.25, 8, 3.25, 12), (3.25, 17, 7.25, 20.75, 12, 20.75), (15.75, 20.75, 18.75, 18.25, 20, 14.5), cerrar=True)
+    elif name == "keyboard":
+        caja(2.5, 5.75, 19, 12.5)
+        for x in (6.25, 10, 14, 17.75):
+            punto(x, 10, 1.05)
+        trazo((8, 14.25), (16, 14.25))
+    elif name == "back":
+        trazo((10.5, 5.5), (4, 12), (10.5, 18.5))
+        trazo((4.5, 12), (20, 12))
+    elif name == "more":
+        for x in (5.5, 12, 18.5):
+            punto(x, 12, 1.7)
+    elif name == "duplicate":
+        caja(4, 4, 11, 11, 1.75)
+        trazo((9, 19.75), (18, 19.75), (19.75, 19.75, 19.75, 18), (19.75, 9))
+    elif name == "layers":
+        trazo((12, 4), (20.5, 8.5), (12, 13), (3.5, 8.5), cerrar=True)
+        trazo((3.5, 13), (12, 17.5), (20.5, 13))
+    elif name == "fit":
+        for x, y, dx, dy in ((4, 4, 1, 1), (20, 4, -1, 1), (4, 20, 1, -1), (20, 20, -1, -1)):
+            trazo((x, y + 5 * dy), (x, y), (x + 5 * dx, y))
     else:
         p.drawPath(_circle(12, 12, 8.5))
 
 
+def pixmap(name: str, color: str = "text", size: int = 20, stroke: float = 1.7, dpr: float = 2.0) -> QPixmap:
+    """`color`: un nombre de la paleta (theme.COLORS) o #rrggbb."""
+    return _pixmap(name, theme.color(color), size, stroke, dpr)
+
+
 @lru_cache(maxsize=512)
-def pixmap(name: str, color: str = "#E9EDF7", size: int = 20, stroke: float = 1.7, dpr: float = 2.0) -> QPixmap:
+def _pixmap(name: str, color: str, size: int, stroke: float, dpr: float) -> QPixmap:
     px = max(1, int(round(size * dpr)))
     pm = QPixmap(px, px)
     pm.fill(Qt.GlobalColor.transparent)
@@ -355,10 +404,35 @@ def pixmap(name: str, color: str = "#E9EDF7", size: int = 20, stroke: float = 1.
     return pm
 
 
-def icon(name: str, color: str = "#E9EDF7", size: int = 20, stroke: float = 1.7, disabled_color: str | None = None) -> QIcon:
+@lru_cache(maxsize=256)
+def _padded(name: str, color: str, size: int, stroke: float, pad: int) -> QPixmap:
+    drawn = _pixmap(name, color, size, stroke, 2.0)
+    if not pad:
+        return drawn
+    out = QPixmap((size + pad) * 2, size * 2)
+    out.setDevicePixelRatio(2.0)
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.drawPixmap(0, 0, drawn)
+    p.end()
+    return out
+
+
+def icon(name: str, color: str = "text", size: int = 20, stroke: float = 1.7, checked: str = "", active: str = "",
+         off: str = "off", pad: int = 0) -> QIcon:
+    """`pad`: hueco a la derecha, para separarlo del texto de un botón. Otros colores: `checked`, botón marcado; `active`, opción de menú señalada; `off`, desactivado."""
+    def pixmap(name: str, color: str, size: int, stroke: float) -> QPixmap:
+        return _padded(name, theme.color(color), size, stroke, pad)
+
     ic = QIcon()
     ic.addPixmap(pixmap(name, color, size, stroke), QIcon.Mode.Normal, QIcon.State.Off)
-    ic.addPixmap(pixmap(name, disabled_color or "#59637C", size, stroke), QIcon.Mode.Disabled, QIcon.State.Off)
+    ic.addPixmap(pixmap(name, off, size, stroke), QIcon.Mode.Disabled, QIcon.State.Off)
+    if checked:
+        for mode in (QIcon.Mode.Normal, QIcon.Mode.Active):
+            ic.addPixmap(pixmap(name, checked, size, stroke), mode, QIcon.State.On)
+    if active:
+        for mode in (QIcon.Mode.Active, QIcon.Mode.Selected):
+            ic.addPixmap(pixmap(name, active, size, stroke), mode, QIcon.State.Off)
     return ic
 
 
@@ -381,25 +455,16 @@ def app_logo(size: int = 64, dpr: float = 2.0) -> QPixmap:
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     p.scale(px / 100.0, px / 100.0)
-    grad = QLinearGradient(0, 0, 100, 100)
-    grad.setColorAt(0.0, QColor("#5D7CFF"))
-    grad.setColorAt(1.0, QColor("#8B5CF6"))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(grad)
-    p.drawRoundedRect(QRectF(2, 2, 96, 96), 24, 24)
-    pen = QPen(QColor("white"))
-    pen.setWidthF(7.0)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
+    p.setPen(QPen(QColor("#161A18"), 3))
+    p.setBrush(QColor("#FFCF24"))
+    p.drawRoundedRect(QRectF(3, 3, 94, 94), 21, 21)
+    p.setPen(QPen(QColor("#161A18"), 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawPath(_poly([(30, 34), (30, 28), (42, 28)]))
-    p.drawPath(_poly([(58, 28), (70, 28), (70, 40)]))
-    p.drawPath(_poly([(70, 60), (70, 72), (58, 72)]))
-    p.drawPath(_poly([(42, 72), (30, 72), (30, 60)]))
+    for x, y, dx, dy in ((21, 21, 16, 16), (79, 21, -16, 16), (21, 79, 16, -16), (79, 79, -16, -16)):
+        p.drawPath(_poly([(x + dx, y), (x, y), (x, y + dy)]))
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("white"))
-    p.drawPath(_poly([(54, 32), (37, 53), (48, 53), (45, 69), (63, 46), (52, 46)], close=True))
+    p.setBrush(QColor("#161A18"))
+    p.drawPath(_poly([(35, 32), (69, 49), (55, 53), (64, 65), (56, 70), (47, 57), (39, 69)], close=True))
     p.end()
     pm.setDevicePixelRatio(dpr)
     return pm

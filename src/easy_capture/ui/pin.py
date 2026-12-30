@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QObject, QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QGuiApplication, QImage, QPainter, QPen
-from PySide6.QtWidgets import QMenu, QPushButton, QWidget
+from PySide6.QtGui import QCursor, QGuiApplication, QImage, QPainter, QPen
+from PySide6.QtWidgets import QMenu, QWidget
 
-from . import icons
+from . import theme
+from .widgets import make_button, make_menu, menu_icon, round_menu
 
 OPACITIES = (100, 80, 60, 40)
 MIN_SIDE = 48
@@ -31,15 +32,12 @@ class PinWindow(QWidget):
         self.path = path
         self._grab: QPoint | None = None
         self._cache: QImage | None = None
-        self.btn_close = QPushButton(self)
-        self.btn_close.setIcon(icons.icon("close", "#FFFFFF", 12, 2.2))
-        self.btn_close.setFixedSize(24, 24)
-        self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close.setToolTip("Quitar")
+        self.btn_close = make_button("", "icon", "close", self, tip="Quitar", color="float_text", size=16)
+        self.btn_close.setFixedSize(28, 28)
         self.btn_close.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_close.setStyleSheet(
-            "QPushButton { background-color: rgba(16, 20, 32, 215); border: 1px solid rgba(255,255,255,70);"
-            " border-radius: 12px; padding: 0; } QPushButton:hover { background-color: #D23B4C; }")
+            f"QPushButton {{ background-color: {theme.color('float')}; }}"
+            f"QPushButton:hover {{ background-color: {theme.color('float_hi')}; }}")
         self.btn_close.clicked.connect(self.close)
         self.btn_close.hide()
 
@@ -84,8 +82,8 @@ class PinWindow(QWidget):
         p = QPainter(self)
         p.drawImage(QRectF(self.rect()), self._cache, QRectF(self._cache.rect()))
         if not self.image.hasAlphaChannel():
-            p.setPen(QPen(QColor(110, 135, 255, 190), 1))
-            p.drawRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
+            p.setPen(QPen(theme.qcolor("accent"), 2))
+            p.drawRect(QRectF(self.rect()).adjusted(1, 1, -1, -1))
         p.end()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -125,17 +123,18 @@ class PinWindow(QWidget):
             super().keyPressEvent(event)
 
     def build_menu(self) -> QMenu:
-        menu = QMenu(self)
-        menu.addAction(icons.icon("copy", "#DCE3F5", 16), "Copiar imagen", lambda: self.copy_requested.emit(self.image))
+        menu = make_menu(self)
+        menu.addAction(menu_icon("copy"), "Copiar imagen", lambda: self.copy_requested.emit(self.image))
         if self.path:
-            menu.addAction(icons.icon("zoom", "#DCE3F5", 16), "Abrir y editar", lambda: self.edit_requested.emit(self.path))
+            menu.addAction(menu_icon("pen"), "Abrir y editar", lambda: self.edit_requested.emit(self.path))
         menu.addSeparator()
         menu.addAction("Tamaño real", lambda: self.set_zoom(1.0))
         sub = menu.addMenu("Opacidad")
+        round_menu(sub)
         for percent in OPACITIES:
             sub.addAction(f"{percent} %", lambda v=percent: self.set_opacity(v))
         menu.addSeparator()
-        menu.addAction(icons.icon("close", "#DCE3F5", 16), "Quitar", self.close)
+        menu.addAction(menu_icon("close"), "Quitar", self.close)
         menu.addAction("Quitar todas", self.close_all_requested.emit)
         return menu
 
