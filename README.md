@@ -1,5 +1,7 @@
 <div align="center">
 
+**Español** · [English](README.en.md)
+
 <img src="assets/icon.png" width="112" alt="">
 
 # Easy Capture
@@ -7,7 +9,11 @@
 **Captura, explica y comparte lo que ves en tu pantalla.**<br>
 Regiones, ventanas, páginas web enteras y vídeo, con un editor completo. Para Windows, sin cuentas y sin internet. En español y en inglés.
 
-[Qué hace](#qué-hace) · [Tutoriales](#aprende-dentro-de-la-aplicación) · [Atajos](#atajos) · [Instalar](#instalar) · [Todas las funciones](#todas-las-funciones)
+[Qué hace](#qué-hace) · [Tutoriales](#aprende-dentro-de-la-aplicación) · [Atajos](#atajos) · [Todas las funciones](#todas-las-funciones) · [Licencia](#licencia)
+
+### [⬇ Descargar para Windows](https://github.com/Danyfg/Easy-Capture/releases/latest/download/EasyCapture.exe)
+
+Un único archivo de 78 MB · Windows 10 y 11 de 64 bits · [Cómo se instala](#instalar)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/imagenes/principal-oscuro.png">
@@ -112,11 +118,17 @@ Los del editor están en **Tutoriales → Atajos**.
 
 ## Instalar
 
-Necesitas Windows 10 u 11 de 64 bits. Easy Capture es un único archivo, `EasyCapture.exe`, que no se instala: ábrelo y listo. Se crea con [Compilar el ejecutable](#compilar-el-ejecutable); también se puede [ejecutar desde el código](#ejecutar-desde-el-código).
+Necesitas Windows 10 u 11 de 64 bits y nada más: Easy Capture es un único archivo que no se instala.
 
-1. Abre `EasyCapture.exe`. Al cerrar la ventana sigue en la bandeja del sistema, junto al reloj.
+1. Descarga [`EasyCapture.exe`](https://github.com/Danyfg/Easy-Capture/releases/latest/download/EasyCapture.exe) y ábrelo. Al cerrar la ventana sigue en la bandeja del sistema, junto al reloj.
 2. Pulsa <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>R</kbd> y arrastra sobre lo que quieras capturar.
 3. Pégalo con <kbd>Ctrl</kbd> + <kbd>V</kbd>, o ábrelo en el editor desde el aviso.
+
+> **«Windows protegió su PC».** Puede aparecer la primera vez, porque el programa no está firmado digitalmente. Pulsa **Más información → Ejecutar de todas formas**.
+
+> **Copiar texto y Ocultar datos** usan el lector de texto de Windows, que suele venir con el idioma del sistema. Si falta, Easy Capture explica cómo añadirlo.
+
+También puedes [compilarlo](#compilar-el-ejecutable) o [ejecutarlo desde el código](#ejecutar-desde-el-código).
 
 > **Privacidad.** Todo ocurre en tu equipo. La única comunicación de red es local (`127.0.0.1`), entre Easy Capture y el navegador en modo captura.
 
@@ -264,7 +276,7 @@ python -m pip install -r requirements-dev.txt
 .\build.ps1
 ```
 
-El resultado es **`dist\EasyCapture.exe`**: un único archivo (≈ 40 MB), sin ventana de consola, con icono y metadatos de versión. `build.ps1` llama a PyInstaller con `easy_capture.spec` (`--noconfirm --clean`); también puedes ejecutar directamente:
+El resultado es **`dist\EasyCapture.exe`**: un único archivo (≈ 78 MB), sin ventana de consola, con icono y metadatos de versión. `build.ps1` llama a PyInstaller con `easy_capture.spec` (`--noconfirm --clean`); también puedes ejecutar directamente:
 
 ```powershell
 python -m PyInstaller --noconfirm --clean easy_capture.spec
@@ -284,7 +296,9 @@ Easy-Capture/
 ├─ requirements.txt           Dependencias de ejecución
 ├─ requirements-dev.txt       Dependencias para compilar (PyInstaller)
 ├─ assets/                    icon.ico, icon.png, shutter.wav, practica.png y practica_en.png (la imagen de los tutoriales)
-├─ docs/imagenes/             Imágenes de esta página
+├─ README.md, README.en.md    Esta página, en español y en inglés
+├─ LICENSE, THIRD_PARTY.md    Licencia y componentes de terceros
+├─ docs/imagenes/             Imágenes de esta página (en/: las de la versión en inglés)
 ├─ design/logo/               Propuestas de icono (la E es la actual), el anterior y cómo se dibujan
 ├─ tools/
 │  ├─ make_assets.py          Genera el icono, el sonido y la imagen de práctica
@@ -321,3 +335,17 @@ Easy-Capture/
 - Los elementos fijos, animaciones, zonas uniformes y paneles con desplazamiento propio pueden producir cortes o repeticiones. Se recorta una franja a la derecha para excluir la barra de desplazamiento. Si el resultado queda incompleto, maximiza el navegador y espera a que la página termine de cargar.
 - El modo captura opcional sigue disponible en el menú de la bandeja. Abre un navegador Chromium aparte y permite capturar con el atajo sin desplazar la página.
 - La captura de pantalla usa GDI sobre el escritorio virtual; en equipos con escalado DPI mixto se trabaja siempre en píxeles físicos.
+
+---
+
+## Contribuir
+
+Los fallos y las ideas, en [Issues](https://github.com/Danyfg/Easy-Capture/issues). Si quieres cambiar el código, empieza por [CONTRIBUTING.md](CONTRIBUTING.md). Para un fallo de privacidad o seguridad, sigue [SECURITY.md](SECURITY.md). En este proyecto se aplica un [código de conducta](CODE_OF_CONDUCT.md).
+
+## Licencia
+
+Copyright © 2026 Danyfg
+
+Easy Capture es software libre: puedes usarlo, estudiarlo, modificarlo y compartirlo según la [Licencia Pública General de GNU](LICENSE), versión 3 o posterior. Si distribuyes una versión modificada, tienes que hacerlo con la misma licencia y ofrecer su código. Se ofrece sin ninguna garantía.
+
+Incluye componentes de terceros con sus propias licencias: [THIRD_PARTY.md](THIRD_PARTY.md).
