@@ -84,6 +84,30 @@ TOPICS: tuple[Topic, ...] = (
             ("Press **Start recording**. You can pause from the controls; they don't appear in the video.", "video"),
             ("To finish, press **Stop** or use the shortcut again. It's saved as MP4 with your captures.", "recent"),
         ), "video", (("Try it now", "record"),)),
+        Lesson("Cut, rearrange and mute", (
+            ("Click a video in **Recent captures** to open it in its editor.", "recent"),
+            ("Move the playhead to a point and press **Split** ([[S]]). [[Space]] plays, and [[←]] and [[→]] go frame by frame.", "timeline"),
+            ("Drag a clip's yellow edges to shorten it, or the whole clip to move it somewhere else.", "timeline"),
+            ("**Mute** ([[M]]) silences the selected clip and **Remove clip** ([[Del]]) deletes it.", "timeline"),
+            ("**Save copy** creates a new video: the original doesn't change.", "timeline"),
+        )),
+        Lesson("Mute or change just one part", (
+            ("Press **Select** ([[P]]) and drag over the timeline, from where it starts to where it ends.", "timeline"),
+            ("If it isn't quite right, move its yellow edges.", "timeline"),
+            ("Press **Mute** ([[M]]): only that part goes silent. You can also speed it up or remove it.", "timeline"),
+            ("Without the button: drag while holding [[Shift]]. [[Esc]] clears the selection.", "timeline"),
+        )),
+        Lesson("Hide part of the video", (
+            ("Press **Blur** ([[D]]) and drag over what shouldn't be seen. It's hidden for the whole of that clip or the selected part.", "sensitive"),
+            ("Move or resize the area on the image. It doesn't follow moving things: for that, split and add another.", "sensitive"),
+            ("Its bar, below the clips, shows when it's hidden: drag the ends to adjust it.", "timeline"),
+            ("For passwords and numbers choose **Cover**: it's the safest. You can also **Pixelate**.", "sensitive"),
+        )),
+        Lesson("Speed and frames", (
+            ("The ×1 button speeds up or slows down the selected clip, without changing the pitch of the voice.", "timeline"),
+            ("It's great for skipping through waits: split, select that part and set it to ×4.", "timeline"),
+            ("The camera ([[C]]) saves the frame you see as a capture and opens it so you can add arrows or text.", "marks"),
+        )),
         Lesson("Turn it into a GIF", (
             ("Right-click the video in **Recent captures**.", "recent"),
             ("Choose **Export as** and then the GIF format.", "export"),

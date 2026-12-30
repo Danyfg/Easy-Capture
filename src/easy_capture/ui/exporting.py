@@ -8,23 +8,26 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QProgressBar, QVBoxLayout, QWidget
+from shiboken6 import isValid
 
 from .. import config, exporter
 from ..i18n import tr
+from ..video_edit import Cut
 from . import dialogs, theme
 from .widgets import make_button, make_label
 
 
 class _ProgressDialog(QDialog):
-    def __init__(self, name: str, cancel, parent: QWidget | None):
+    def __init__(self, name: str, cancel, parent: QWidget | None, saving: bool = False):
         super().__init__(parent)
-        self.setWindowTitle(tr("Exportando — Easy Capture"))
+        self.setWindowTitle(tr("Guardando — Easy Capture") if saving else tr("Exportando — Easy Capture"))
         self.setFixedWidth(400)
         self._cancel = cancel
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 18, 22, 18)
         lay.setSpacing(12)
-        lay.addWidget(make_label(tr("Exportando {name}…", name=name), None, self, wrap=True))
+        lay.addWidget(make_label(tr("Guardando {name}…", name=name) if saving else tr("Exportando {name}…", name=name),
+                                 None, self, wrap=True))
         self.bar = QProgressBar(self)
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(6)
@@ -100,6 +103,10 @@ class ExportManager(QObject):
         """Desde el editor, con las anotaciones ya incrustadas."""
         self._export(image, path, ext, parent)
 
+    def export_cut(self, cut: Cut, ext: str, parent: QWidget) -> None:
+        """Desde el editor de vídeo, con los clips como estén."""
+        self._export(cut, cut.path, ext, parent)
+
     def _load(self, path: str) -> QImage | None:
         from .editor import load_qimage
 
@@ -128,32 +135,39 @@ class ExportManager(QObject):
         return str(target)
 
     def _export(self, source, path: str, ext: str, parent: QWidget) -> None:
-        formats = exporter.VIDEO_FORMATS if isinstance(source, str) else exporter.IMAGE_FORMATS
+        formats = exporter.IMAGE_FORMATS if isinstance(source, QImage) else exporter.VIDEO_FORMATS
         target = self._ask_target(path, ext, formats[ext], parent)
         if target:
             self.start(source, target, parent)
 
-    def start(self, source, target: str, parent: QWidget) -> _Job:
+    def start(self, source, target: str, parent: QWidget, done=None) -> _Job:
+        """Con `done`, en vez del aviso final se llama a `done(ruta)`; vacía si no se terminó."""
         job = _Job(source, target, self.app.log, self)
         self._jobs.append(job)
-        job.dialog = _ProgressDialog(os.path.basename(target), job.stop.set, parent)
-        job.progress.connect(lambda v: job.dialog.bar.setValue(int(v * 100)))
-        job.done.connect(lambda out, error: self._finished(job, out, error))
+        job.dialog = _ProgressDialog(os.path.basename(target), job.stop.set, parent, done is not None)
+        # La ventana de la que salió puede cerrarse antes de terminar, y con ella la de progreso
+        job.progress.connect(lambda v: isValid(job.dialog) and job.dialog.bar.setValue(int(v * 100)))
+        job.done.connect(lambda out, error: self._finished(job, out, error, done))
         # Lo rápido termina sin llegar a enseñar la ventana de progreso
-        QTimer.singleShot(400, job, lambda: job in self._jobs and not job.stop.is_set() and job.dialog.show())
+        QTimer.singleShot(400, job, lambda: job in self._jobs and not job.stop.is_set() and isValid(job.dialog)
+                          and job.dialog.show())
         job.thread_.start()
         return job
 
-    def _finished(self, job: _Job, path: str, error: str) -> None:
+    def _finished(self, job: _Job, path: str, error: str, done=None) -> None:
         if job not in self._jobs:
             return
         self._jobs.remove(job)
-        parent = job.dialog.parentWidget()
-        job.dialog.hide()
-        job.dialog.deleteLater()
+        parent = None
+        if isValid(job.dialog):
+            parent = job.dialog.parentWidget()
+            job.dialog.hide()
+            job.dialog.deleteLater()
         job.deleteLater()
         if error:
-            dialogs.show_error(parent, tr("No se pudo exportar"), error)
+            dialogs.show_error(parent, tr("No se pudo exportar") if done is None else tr("No se pudo guardar"), error)
+        if done is not None:
+            done(path)
         elif path:
             self.app.window.set_status(tr("Exportado: {name}", name=os.path.basename(path)), "ok")
             self.app.toasts.show_exported(path, lambda: self._open(path), lambda: self.app.reveal_in_folder(path))

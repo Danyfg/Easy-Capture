@@ -292,6 +292,43 @@ def _draw(name: str, p: QPainter) -> None:
         trazo((2.75, 9), (6.5, 9), (11.5, 4.75), (11.5, 19.25), (6.5, 15), (2.75, 15), cerrar=True)
         trazo((15.5, 9), (18, 12, 15.5, 15))
         trazo((18.75, 5.75), (22.5, 9, 22.5, 15, 18.75, 18.25))
+    elif name == "range":
+        for x, dx in ((3.5, 1), (20.5, -1)):
+            trazo((x + 3.5 * dx, 4.5), (x, 4.5), (x, 19.5), (x + 3.5 * dx, 19.5))
+        trazo((8, 12), (16, 12))
+        trazo((10, 9.5), (7.5, 12), (10, 14.5))
+        trazo((14, 9.5), (16.5, 12), (14, 14.5))
+    elif name == "speed":
+        trazo((4.9, 18.5), (2.75, 16.25, 2.75, 13.25), (2.75, 8, 7, 4, 12, 4), (17, 4, 21.25, 8, 21.25, 13.25),
+              (21.25, 16.25, 19.1, 18.5))
+        trazo((12, 13.75), (16.25, 9.25))
+        punto(12, 13.75, 1.75)
+    elif name == "mute":
+        trazo((2.75, 9), (6.5, 9), (11.5, 4.75), (11.5, 19.25), (6.5, 15), (2.75, 15), cerrar=True)
+        trazo((15.75, 9.25), (21.25, 14.75))
+        trazo((21.25, 9.25), (15.75, 14.75))
+    elif name == "split":
+        for y in (6, 18):
+            p.drawPath(_circle(5.5, y, 2.75))
+        trazo((7.75, 7.75), (20.5, 18.25))
+        trazo((7.75, 16.25), (20.5, 5.75))
+    elif name in ("before", "after"):
+        p.save()
+        if name == "after":
+            p.translate(24, 0)
+            p.scale(-1, 1)
+        p.fillPath(_rr(13.5, 4.5, 8, 15, 1.75), color)
+        trazo((10, 12), (2.75, 12))
+        trazo((6.25, 8.25), (2.5, 12), (6.25, 15.75))
+        p.restore()
+    elif name in ("prev", "next"):
+        p.save()
+        if name == "next":
+            p.translate(24, 0)
+            p.scale(-1, 1)
+        trazo((6, 5.5), (6, 18.5))
+        trazo((18, 6), (18, 5, 17, 5.6), (9.75, 11.2), (9, 12, 9.75, 12.8), (17, 18.4), (18, 19, 18, 18), cerrar=True, solido=True)
+        p.restore()
     elif name in ("undo", "redo"):
         p.save()
         if name == "redo":

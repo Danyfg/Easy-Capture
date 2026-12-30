@@ -86,6 +86,15 @@ def show_error(parent: QWidget | None, title: str, text: str) -> None:
     notify(parent, title, text, "warning", "danger")
 
 
+def ask_save(parent: QWidget | None, title: str, text: str) -> bool | None:
+    """«Guardar» (True), «No guardar» (False) o «Cancelar» (None)."""
+    mb = _make_box(parent, title, text, "save", "text")
+    cancel = _add_button(mb, tr("Cancelar"), QMessageBox.ButtonRole.RejectRole, "tinted", escape=True)
+    discard = _add_button(mb, tr("No guardar"), QMessageBox.ButtonRole.DestructiveRole, "tinted")
+    save = _add_button(mb, tr("Guardar"), QMessageBox.ButtonRole.AcceptRole, "primary", default=True)
+    return {save: True, discard: False}.get(_run(mb, save))
+
+
 def ask_delete(parent: QWidget | None, title: str, text: str) -> bool:
     """Confirmación para enviar una captura a la papelera: botones «Cancelar» y «Eliminar»."""
     mb = _make_box(parent, title, text, "trash", "danger")

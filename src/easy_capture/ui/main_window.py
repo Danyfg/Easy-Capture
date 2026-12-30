@@ -478,6 +478,7 @@ class MainWindow(QMainWindow):
 
     def _connect_card(self, card: RecentCard) -> None:
         card.open_requested.connect(self.app.open_editor)
+        card.play_requested.connect(self.app.play_video)
         card.copy_requested.connect(self.app.copy_file_to_clipboard)
         card.folder_requested.connect(self.app.reveal_in_folder)
         card.export_requested.connect(self.app.exports.export_file)

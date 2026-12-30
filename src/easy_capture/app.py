@@ -14,8 +14,9 @@ from PySide6.QtCore import QMimeData, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QImage
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QSystemTrayIcon
+from shiboken6 import isValid
 
-from . import APP_ID, APP_NAME, __version__, browser, capture_service, config, edits, framing, paths, sound, winapi
+from . import APP_ID, APP_NAME, __version__, browser, capture_service, config, edits, exporter, framing, paths, sound, winapi
 from .capture_service import CaptureOutcome
 from .hotkeys import HotkeyManager
 from .i18n import language, set_language, tr
@@ -34,7 +35,9 @@ from .ui.pin import PinManager
 from .ui.reading import QrDialog, ReadTask, TextDialog
 from .ui.recording import RecordBar, RecordDialog, RegionFrame
 from .ui.toast import ToastManager
+from .ui.video_editor import VideoEditor
 from .ui.widgets import combo_text, make_menu, menu_icon
+from .video_edit import Cut, VideoError
 from .video_recorder import Recorder, RecorderError, RecordingResult, preload
 
 CAPTURE_KINDS = ("browser_page", "region", "freeform", "fullscreen", "window", "video", "color")
@@ -84,7 +87,7 @@ class EasyCaptureApp(QObject):
         self._busy = False
         self._main_was_visible = False
         self._tray_hint_shown = False
-        self._editors: dict[str, EditorWindow] = {}
+        self._editors: dict[str, EditorWindow | VideoEditor] = {}
         self._mode_loading = False
         self._pending_kind: str | None = None
         self._countdown_left = 0
@@ -597,6 +600,7 @@ class EasyCaptureApp(QObject):
                     on_folder=lambda p=outcome.path: self.reveal_in_folder(p),
                     on_copy=lambda p=outcome.path: self.copy_file_to_clipboard(p),
                     on_pin=lambda p=outcome.path: self.pin_file(p),
+                    on_play=lambda p=outcome.path: self.play_video(p),
                 )
         else:
             _log("capture failed", outcome.code, outcome.error)
@@ -718,12 +722,9 @@ class EasyCaptureApp(QObject):
             self.window.set_recent(config.load_history())
             return
         if path.lower().endswith(".mp4"):
-            try:
-                os.startfile(path)  # type: ignore[attr-defined]
-            except OSError as exc:
-                _log("play failed", repr(exc))
-                self.window.set_status(tr("No hay ninguna aplicación para reproducir el vídeo."), "error")
-            return
+            if path not in self._editors:
+                self._open_video_editor(path)
+                return
         existing = self._editors.get(path)
         if existing is not None:
             try:
@@ -747,6 +748,59 @@ class EasyCaptureApp(QObject):
         editor.show()
         editor.raise_()
         editor.activateWindow()
+
+    def _open_video_editor(self, path: str) -> None:
+        try:
+            editor = VideoEditor(path, self.settings, _log)
+        except VideoError as exc:
+            _log("open video failed", str(exc))
+            dialogs.show_error(self.window if self.window.isVisible() else None, tr("No se pudo abrir el vídeo"), str(exc))
+            return
+        editor.setWindowIcon(self.app_icon)
+        self._editors[path] = editor
+        editor.closed.connect(self._forget_editor)
+        editor.save_requested.connect(lambda cut, e=editor: self._save_video(cut, e))
+        editor.export_requested.connect(lambda cut, ext, e=editor: self.exports.export_cut(cut, ext, e))
+        editor.frame_requested.connect(lambda image, when, p=path: self._save_frame(image, p, when))
+        editor.folder_requested.connect(self.reveal_in_folder)
+        editor.delete_requested.connect(self.delete_capture)
+        editor.show()
+        editor.raise_()
+        editor.activateWindow()
+
+    def _save_video(self, cut: Cut, editor: VideoEditor) -> None:
+        """Lo editado se guarda como otra captura, junto al vídeo original."""
+        folder, name = os.path.split(cut.path)
+        target = exporter.free_name(folder, tr("{name} editado", name=Path(name).stem), ".mp4")
+
+        def done(path: str) -> None:
+            if path:
+                outcome = capture_service.add_edited_video(path)
+                self.window.set_recent(config.load_history())
+                self.window.set_status(tr("Vídeo guardado: {name}", name=outcome.filename), "ok")
+            if isValid(editor):
+                editor.save_finished(path)
+
+        self.exports.start(cut, str(target), editor, done)
+
+    def _save_frame(self, image: QImage, path: str, when: str) -> None:
+        """Una imagen de un vídeo, como una captura más; se abre para poder señalar cosas."""
+        outcome = capture_service.open_image(qimage_to_pil(image), f"{Path(path).stem} · {when}", self.settings, _log)
+        if not outcome.ok:
+            self.window.set_status(outcome.error, "error")
+            self.toasts.show_error(outcome)
+            return
+        self.window.set_recent(config.load_history())
+        self.window.set_status(tr("Imagen del vídeo guardada: {name}", name=outcome.filename), "ok")
+        self.open_editor(outcome.path)
+
+    def play_video(self, path: str) -> None:
+        """Lo abre con el reproductor de vídeo de Windows."""
+        try:
+            os.startfile(os.path.normpath(path))  # type: ignore[attr-defined]
+        except OSError as exc:
+            _log("play failed", repr(exc))
+            self.window.set_status(tr("No hay ninguna aplicación para reproducir el vídeo."), "error")
 
     def open_image(self) -> None:
         """Elige una imagen cualquiera del equipo y la abre en el editor."""
@@ -925,6 +979,8 @@ class EasyCaptureApp(QObject):
                 tr("¿Eliminar esta captura?\n\n{name}\n\nEl archivo se enviará a la papelera de reciclaje.", name=os.path.basename(path)),
             ):
                 return
+        if isinstance(editor, VideoEditor):
+            editor.release()  # tiene el archivo abierto
         ok = _send_to_recycle_bin(path)
         if not ok:
             try:
@@ -991,6 +1047,7 @@ class EasyCaptureApp(QObject):
         self.toasts.dismiss()
         for editor in list(self._editors.values()):
             try:
+                editor._dirty = False
                 editor.close()
             except Exception:
                 pass

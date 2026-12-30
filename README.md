@@ -42,6 +42,12 @@ Busca correos, teléfonos, tarjetas, contraseñas, nombres y direcciones, y los 
 
 <img src="docs/imagenes/ocultar.png" alt="Editor con los datos personales de una ficha tapados en negro">
 
+### Graba la pantalla y recorta lo que sobra
+
+Graba en MP4 con el sonido del equipo y el micrófono. Después, en el editor de vídeo, divide, acorta, cambia de orden, acelera y silencia los clips, y desenfoca lo que no deba verse. El original no se toca: se guarda una copia.
+
+<img src="docs/imagenes/video.png" alt="Editor de vídeo con cuatro clips en la línea de tiempo y una zona desenfocada sobre los datos de una ficha">
+
 ### Y además
 
 <table>
@@ -77,7 +83,7 @@ Busca correos, teléfonos, tarjetas, contraseñas, nombres y direcciones, y los 
 </tr>
 </table>
 
-También **graba vídeo** en MP4 con el sonido del equipo y el micrófono, lo convierte en GIF, y **exporta o imprime** las capturas en PDF, JPG, WebP o PNG.
+También convierte los vídeos en GIF, y **exporta o imprime** las capturas en PDF, JPG, WebP o PNG.
 
 ## Aprende dentro de la aplicación
 
@@ -147,6 +153,11 @@ Las páginas web de más de 16000 px de alto se limitan a esa altura (se avisa e
 <summary><b>Vídeo</b></summary>
 
 - **Grabar vídeo** (`Ctrl+Alt+V` para empezar y para detener): pantalla completa o una región, en MP4. El sonido del equipo y el micrófono se activan por separado; con los dos apagados se graba sin audio. Incluye pausa, y los controles no salen en el vídeo.
+- **Editar vídeo**: haz clic en un vídeo de **Capturas recientes**. Se divide por el cursor (`S`), se acorta arrastrando los bordes de un clip, se cambia de orden arrastrándolo (`Alt+←` / `Alt+→`), se silencia un clip o todo (`M`) y se quita lo que sobra (`Supr`). Cada clip puede ir de ×0,5 a ×4 sin que cambie el tono.
+- **Cambiar solo una parte**: **Seleccionar** (`P`) y arrastrar sobre la línea de tiempo, o arrastrar con `Mayús`. Lo que se pulse después (silenciar, velocidad, desenfocar, quitar) se aplica solo a esa parte.
+- **Ocultar una parte del vídeo**: **Desenfocar** (`D`) y arrastrar sobre la imagen; también se puede pixelar o tapar. La zona dura lo que el clip o la parte seleccionada, y se ajusta con su barra, debajo de la línea de tiempo. Es fija: no sigue lo que se mueve. Para contraseñas, mejor **Tapar**.
+- **Guardar un fotograma** (`C`): la imagen que se ve pasa a ser una captura más y se abre en el editor de imágenes.
+- **Al terminar**: `Espacio` reproduce y `Ctrl+Z` deshace. **Guardar copia** crea un vídeo nuevo; el original no cambia. También se exporta en MP4 o GIF.
 
 </details>
 

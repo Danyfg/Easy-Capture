@@ -170,6 +170,12 @@ def run_selftest() -> int:
                 writer.video(av.VideoFrame(64, 64, "bgr0"), i)
             writer.close()
             export(clip, os.path.join(folder, "prueba.gif"))
+            from .video_edit import Clip, Cut, Zone, read_info
+
+            joined = export(Cut(clip, (Clip(0.3, 0.5), Clip(0.0, 0.4, speed=2.0)), (Zone(8, 8, 32, 32, 0.0, 0.5),)),
+                            os.path.join(folder, "editado.mp4"))
+            if not 0.35 < read_info(joined).duration < 0.45:
+                raise ValueError("el vídeo editado no dura lo que debe")
         good("Exportación (PDF, JPG, WebP, PNG, GIF)", "todos los formatos")
         good("Impresión", f"{len(QPrinterInfo.availablePrinterNames())} impresoras instaladas")
     except Exception as exc:

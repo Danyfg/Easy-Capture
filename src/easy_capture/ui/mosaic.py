@@ -95,6 +95,7 @@ def read_cover(path: str, size: QSize) -> QImage:
 # --- una captura -----------------------------------------------------------------
 class RecentCard(QWidget):
     open_requested = Signal(str)
+    play_requested = Signal(str)
     copy_requested = Signal(str)
     folder_requested = Signal(str)
     export_requested = Signal(str, str)
@@ -120,9 +121,8 @@ class RecentCard(QWidget):
         self._appear = Tween(self, lambda _v: self.update(), ENTER, 1.0)
         self._badge = Tween(self, lambda _v: self.update())
         self._point = Tween(self, lambda _v: self.update(), FAST)
-        verb = tr("Reproducir") if self.is_video else tr("Editar")
         self.btn_copy = make_button("", "icon", "copy", self, tip=tr("Copiar"), size=16)
-        self.btn_open = make_button("", "icon", "play" if self.is_video else "pen", self, tip=verb, size=16)
+        self.btn_open = make_button("", "icon", "pen", self, tip=tr("Editar"), size=16)
         self.btn_more = make_button("", "icon", "more", self, tip=tr("Más acciones"), size=16)
         self.btn_copy.clicked.connect(lambda: self.copy_requested.emit(self.path))
         self.btn_open.clicked.connect(lambda: self.open_requested.emit(self.path))
@@ -216,7 +216,9 @@ class RecentCard(QWidget):
         def add(icon_name: str, text: str, signal, color: str = "text") -> None:
             menu.addAction(menu_icon(icon_name, color), text, lambda: signal.emit(self.path))
 
-        add("play" if self.is_video else "pen", tr("Reproducir") if self.is_video else tr("Abrir y editar"), self.open_requested)
+        add("pen", tr("Abrir y editar"), self.open_requested)
+        if self.is_video:
+            add("play", tr("Reproducir"), self.play_requested)
         add("copy", tr("Copiar vídeo") if self.is_video else tr("Copiar imagen"), self.copy_requested)
         if not self.is_video:
             add("pin", tr("Fijar en pantalla"), self.pin_requested)

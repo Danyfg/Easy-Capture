@@ -35,6 +35,7 @@ SCENES: dict[str, tuple[tuple[int, int, int, int], str, str]] = {
     "tray": ((217, 115, 40, 30), "Se queda en la bandeja del sistema, lista para los atajos.", "tray"),
     "delay": ((94, 37, 72, 72), "Tiempo para abrir un menú o colocar el ratón.", "delay"),
     "recent": ((10, 8, 240, 124), "Todo lo que capturas queda aquí, a un clic.", "recent"),
+    "timeline": ((108, 82, 84, 42), "Los clips van en fila, en el orden en que se verán.", "timeline"),
     "marks": ((148, 36, 100, 96), "Flechas, marcos, números y textos.", "marks"),
     "text": ((18, 63, 122, 52), "También se puede leer el texto de una imagen.", "text"),
     "backdrop": ((26, 10, 208, 126), "Margen, esquinas redondeadas y sombra.", "backdrop"),
@@ -312,6 +313,18 @@ class DesktopPreview(QWidget):
                                  (191, 21, 46, 56, ("#D6E4EC", "#3F6E8C")), (23, 85, 60, 34, ("#F3D9B0", "#C8643B", "#3C8F6B")),
                                  (89, 85, 76, 34, ("#E9DDEA", "#7A5C86", "#C8643B")), (171, 85, 66, 34, ("#CFE2C1", "#5BA35A"))):
             self._picture(p, QRectF(x, y, w, h), *look)
+
+    def _paint_timeline(self, p: QPainter) -> None:
+        self._block(p, 15, 13, 230, 114, "bg", 4)
+        self._picture(p, QRectF(72, 18, 116, 58), "#CFE2C1", "#3C8F6B", "#C8643B")
+        for x, w, look in ((23, 82, ("#CFE2C1", "#3C8F6B", "#C8643B")), (111, 78, ("#F3D9B0", "#C8643B", "#8C7C46")),
+                           (195, 42, ("#D6E4EC", "#3F6E8C"))):
+            self._picture(p, QRectF(x, 85, w, 24), *look)
+            self._block(p, x, 109, w, 12, "sunk")
+            for i in range(int(w / 5) - 1):
+                h = 2 + (i * 7 + x) % 6
+                self._block(p, x + 4 + i * 5, 115 - h / 2, 2, h, "text2")
+        self._block(p, 62, 80, 2, 43, "text")
 
     def _paint_marks(self, p: QPainter) -> None:
         red = _c("#E5383B")

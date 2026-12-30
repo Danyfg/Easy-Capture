@@ -13,6 +13,7 @@ from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter, QPdfWriter
 
 from .framing import flatten
 from .i18n import tr
+from .video_edit import Cut, VideoError, render
 
 IMAGE_FORMATS = {".pdf": "Documento PDF", ".jpg": "Imagen JPG", ".webp": "Imagen WebP", ".png": "Imagen PNG"}
 VIDEO_FORMATS = {".mp4": "Vídeo MP4", ".gif": "GIF animado"}
@@ -202,17 +203,18 @@ def _write_gif(source: str, target: str, progress: Callable[[float], None]) -> N
 
 
 # --- entrada común --------------------------------------------------------------
-def export(source: QImage | str, target: str, progress: Progress | None = None) -> str:
-    """Exporta una imagen o la ruta de un vídeo; el formato lo decide la extensión.
+def export(source: QImage | str | Cut, target: str, progress: Progress | None = None) -> str:
+    """Exporta una imagen, la ruta de un vídeo o un vídeo editado; el formato lo decide la extensión.
 
     Se escribe en un archivo temporal y se cambia de nombre al final: si algo falla o se
     cancela, no queda un archivo a medias ni se pierde el que hubiera.
     """
     path = Path(target)
     ext = {".jpeg": ".jpg"}.get(path.suffix.lower(), path.suffix.lower())
-    if ext not in (VIDEO_FORMATS if isinstance(source, str) else IMAGE_FORMATS):
+    if ext not in (IMAGE_FORMATS if isinstance(source, QImage) else VIDEO_FORMATS):
         raise ExportError(tr("Formato no compatible: {suffix}", suffix=path.suffix))
-    if isinstance(source, str) and os.path.normcase(os.path.abspath(source)) == os.path.normcase(path.absolute()):
+    original = source.path if isinstance(source, Cut) else source
+    if isinstance(original, str) and os.path.normcase(os.path.abspath(original)) == os.path.normcase(path.absolute()):
         raise ExportError(tr("Ese archivo es el propio vídeo original. Elige otro nombre o carpeta."))
 
     def step(value: float) -> None:
@@ -220,22 +222,31 @@ def export(source: QImage | str, target: str, progress: Progress | None = None) 
             raise ExportCancelled
 
     temp = path.with_name(f"~{path.stem}.{os.getpid()}.tmp")
+    middle = path.with_name(f"~{path.stem}.{os.getpid()}.mp4.tmp")
     try:
         step(0.0)
         try:
             if isinstance(source, QImage):
                 _write_image(source, str(temp), ext)
+            elif isinstance(source, Cut) and ext == ".mp4":
+                render(source, str(temp), step)
+            elif isinstance(source, Cut):
+                render(source, str(middle), lambda v: step(v * 0.4))
+                _write_gif(str(middle), str(temp), lambda v: step(0.4 + v * 0.6))
             elif ext == ".mp4":
                 shutil.copyfile(source, temp)
             else:
                 _write_gif(source, str(temp), step)
             step(1.0)
             os.replace(temp, path)
+        except VideoError as exc:
+            raise ExportError(str(exc)) from exc
         except PermissionError as exc:
             raise ExportError(tr("No se puede escribir ahí. Puede que el archivo esté abierto en otro programa "
                               "o que la carpeta esté protegida.")) from exc
     finally:
         temp.unlink(missing_ok=True)
+        middle.unlink(missing_ok=True)
     return str(path)
 
 

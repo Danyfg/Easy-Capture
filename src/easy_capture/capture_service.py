@@ -443,6 +443,23 @@ def finalize_video(result) -> CaptureOutcome:
     return outcome
 
 
+def add_edited_video(path: str) -> CaptureOutcome:
+    """Registra en el historial un vídeo guardado desde el editor."""
+    from .video_edit import FrameReader, read_info
+    from .video_recorder import RecordingResult
+
+    info, thumb = read_info(path), None
+    try:
+        reader = FrameReader(path)
+        try:
+            thumb = reader.at(0.0).to_image()
+        finally:
+            reader.close()
+    except Exception:
+        pass  # sin miniatura, pero guardado
+    return finalize_video(RecordingResult(path, info.width, info.height, info.duration, thumb=thumb))
+
+
 def update_capture_size(path: str, width: int, height: int) -> None:
     """Actualiza en el historial las dimensiones de una captura editada."""
     key = os.path.normcase(os.path.normpath(path))

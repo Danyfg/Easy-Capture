@@ -298,6 +298,7 @@ class ToastManager(QObject):
         on_folder: Callable[[], None],
         on_copy: Callable[[], None],
         on_pin: Callable[[], None],
+        on_play: Callable[[], None],
     ) -> None:
         if not outcome.ok:
             self.show_error(outcome)
@@ -315,8 +316,8 @@ class ToastManager(QObject):
             extra_object="warn" if outcome.warning else "note",
             actions=[
                 (tr("Copiar"), "copy", on_copy),
-                (tr("Reproducir"), "play", on_open) if video else (tr("Editar"), "pen", on_open),
-                *([] if video else [(tr("Fijar"), "pin", on_pin)]),
+                (tr("Editar"), "pen", on_open),
+                (tr("Ver"), "play", on_play) if video else (tr("Fijar"), "pin", on_pin),
                 (tr("Abrir carpeta"), "folder", on_folder),
             ],
         )

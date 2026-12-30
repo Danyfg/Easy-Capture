@@ -110,6 +110,30 @@ TOPICS: tuple[Topic, ...] = (
             ("Pulsa **Empezar a grabar**. En los controles puedes hacer una pausa; no salen en el vídeo.", "video"),
             ("Para terminar, pulsa **Detener** o repite el atajo. Se guarda en MP4 con tus capturas.", "recent"),
         ), "video", (("Probar ahora", "record"),)),
+        Lesson("Corta, ordena y silencia", (
+            ("Haz clic en un vídeo de **Capturas recientes** para abrirlo en su editor.", "recent"),
+            ("Lleva el cursor a un punto y pulsa **Dividir** ([[S]]). [[Espacio]] reproduce, y [[←]] y [[→]] van imagen a imagen.", "timeline"),
+            ("Arrastra los bordes amarillos de un clip para acortarlo, o el clip entero para cambiarlo de sitio.", "timeline"),
+            ("**Silenciar** ([[M]]) quita el sonido al clip elegido y **Quitar clip** ([[Supr]]) lo borra.", "timeline"),
+            ("**Guardar copia** crea un vídeo nuevo: el original no cambia.", "timeline"),
+        )),
+        Lesson("Silencia o cambia solo una parte", (
+            ("Pulsa **Seleccionar** ([[P]]) y arrastra sobre la línea de tiempo, de donde empieza a donde acaba.", "timeline"),
+            ("Si no queda justa, mueve sus bordes amarillos.", "timeline"),
+            ("Pulsa **Silenciar** ([[M]]): solo se queda sin sonido esa parte. También puedes acelerarla o quitarla.", "timeline"),
+            ("Sin el botón: arrastra con [[Mayús]] pulsada. [[Esc]] deja de seleccionar.", "timeline"),
+        )),
+        Lesson("Oculta una parte del vídeo", (
+            ("Pulsa **Desenfocar** ([[D]]) y arrastra sobre lo que no deba verse. Se tapa durante todo ese clip o la parte seleccionada.", "sensitive"),
+            ("Mueve la zona o cambia su tamaño sobre la imagen. No sigue lo que se mueve: para eso, divide y pon otra.", "sensitive"),
+            ("Su barra, debajo de los clips, dice cuándo se tapa: arrastra los extremos para ajustarlo.", "timeline"),
+            ("Para contraseñas y números elige **Tapar**: es lo más seguro. También puedes **Pixelar**.", "sensitive"),
+        )),
+        Lesson("Velocidad y fotogramas", (
+            ("El botón ×1 acelera o ralentiza el clip elegido, sin cambiar el tono de la voz.", "timeline"),
+            ("Va bien para pasar deprisa las esperas: divide, elige esa parte y ponla a ×4.", "timeline"),
+            ("La cámara ([[C]]) guarda la imagen que ves como una captura y la abre para añadir flechas o textos.", "marks"),
+        )),
         Lesson("Conviértelo en un GIF", (
             ("Haz clic derecho en el vídeo, en **Capturas recientes**.", "recent"),
             ("Elige **Exportar como** y después el formato GIF.", "export"),

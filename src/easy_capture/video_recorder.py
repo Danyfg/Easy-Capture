@@ -380,7 +380,8 @@ class AudioInput:
 
 # --- Archivo --------------------------------------------------------------------
 class Mp4Writer:
-    def __init__(self, path: str, width: int, height: int, fps: int, audio: bool):
+    def __init__(self, path: str, width: int, height: int, fps: int, audio: bool, live: bool = True):
+        """`live`: mientras se graba hay que ir deprisa; si no, se comprime mejor."""
         import av
 
         self._av = av
@@ -388,8 +389,10 @@ class Mp4Writer:
         # Por fragmentos mientras se graba: si el equipo se apaga, lo grabado se conserva.
         # Al terminar queda como un MP4 normal.
         self._file = av.open(path, "w", format="mp4",
-                             options={"movflags": "hybrid_fragmented+frag_keyframe", "flush_packets": "1"})
-        self._video = self._file.add_stream("libx264", rate=fps, options={"preset": "ultrafast", "crf": "21"})
+                             options={"movflags": "hybrid_fragmented+frag_keyframe", "flush_packets": "1"} if live
+                             else {"movflags": "faststart"})
+        self._video = self._file.add_stream("libx264", rate=fps, options={"preset": "ultrafast", "crf": "21"} if live
+                                            else {"preset": "veryfast", "crf": "18"})
         ctx = self._video.codec_context
         ctx.width, ctx.height, ctx.pix_fmt = width, height, "yuv420p"
         ctx.time_base = Fraction(1, fps)
