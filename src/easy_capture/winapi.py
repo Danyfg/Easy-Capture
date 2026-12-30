@@ -432,8 +432,21 @@ def set_dark_titlebar(hwnd: int, dark: bool = True) -> None:
 
 
 # --- Portapapeles -----------------------------------------------------------
-def set_clipboard_image(img) -> bool:
-    """Copia una imagen PIL al portapapeles de forma persistente (CF_DIB + PNG)."""
+def png_data(img) -> bytes:
+    """Imagen PIL como PNG. Poco comprimido: no pierde calidad y tarda hasta tres veces menos."""
+    import io
+
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGB")
+    out = io.BytesIO()
+    img.save(out, "PNG", compress_level=2)
+    return out.getvalue()
+
+
+def set_clipboard_image(img, png: bytes | None = None) -> bool:
+    """Copia una imagen PIL al portapapeles de forma persistente (CF_DIB + PNG).
+
+    `png`: la misma imagen ya convertida con png_data, para no repetirlo."""
     import io
 
     import win32clipboard
@@ -446,9 +459,7 @@ def set_clipboard_image(img) -> bool:
     buf = io.BytesIO()
     rgb.save(buf, "BMP")
     dib = buf.getvalue()[14:]  # sin la cabecera BITMAPFILEHEADER
-    png_buf = io.BytesIO()
-    img.save(png_buf, "PNG")
-    png = png_buf.getvalue()
+    png = png or png_data(img)
 
     opened = False
     for _ in range(25):

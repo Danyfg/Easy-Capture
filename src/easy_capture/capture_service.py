@@ -81,17 +81,24 @@ def resolve_active_target(own_pids: set[int], exclude_hwnds: set[int] | None = N
     return winapi.find_target_window(own_pids, exclude_hwnds)
 
 
-def _save_image(image: Image.Image, settings: config.Settings, kind: str, log=None) -> tuple[str, str, str]:
-    """Guarda la imagen en disco. Devuelve (ruta, error, aviso)."""
-    if image.mode not in ("RGB", "RGBA"):
-        image = image.convert("RGB")
+def _write_new(path: Path, data: bytes) -> None:
+    """Escribe un archivo nuevo; si falla (p. ej. disco lleno), no lo deja a medias."""
+    try:
+        path.write_bytes(data)
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _save_image(data: bytes, settings: config.Settings, kind: str, log=None) -> tuple[str, str, str]:
+    """Guarda la imagen (un PNG) en disco. Devuelve (ruta, error, aviso)."""
     target_dir = Path(settings.output_dir)
     error = ""
     warning = ""
     path: Path | None = None
     try:
         path = config.build_capture_path(target_dir, kind)
-        image.save(str(path), "PNG")
+        _write_new(path, data)
     except Exception as exc:
         error = str(exc)
         log and log(f"save failed in {target_dir}: {exc}")
@@ -99,7 +106,7 @@ def _save_image(image: Image.Image, settings: config.Settings, kind: str, log=No
         try:
             fallback = paths.default_output_dir()
             path = config.build_capture_path(fallback, kind)
-            image.save(str(path), "PNG")
+            _write_new(path, data)
             warning = (
                 f"No se pudo guardar en la carpeta configurada; la captura se guardó en {fallback}."
             )
@@ -150,12 +157,13 @@ def _finalize(
                          hint="Otra aplicación puede estar usándolo. Vuelve a intentarlo.")
         return CaptureOutcome(ok=True, kind=kind, label=label, width=image.width, height=image.height, clip=True,
                               warning=hide_warning, hint=hint, action="copy", elapsed=time.perf_counter() - t0)
-    path, save_error, warning = _save_image(image, settings, kind, log=log)
+    png = winapi.png_data(image)  # el mismo para el archivo y el portapapeles
+    path, save_error, warning = _save_image(png, settings, kind, log=log)
     warning = " ".join(filter(None, (hide_warning, warning)))
     clip = False
     if settings.copy_to_clipboard:
         try:
-            clip = winapi.set_clipboard_image(image)
+            clip = winapi.set_clipboard_image(image, png)
         except Exception:
             clip = False
     if not path:
@@ -394,7 +402,7 @@ def join_captures(files: list[str], options: dict, settings: config.Settings, lo
 
 def open_image(image: Image.Image, title: str, settings: config.Settings, log=None) -> CaptureOutcome:
     """Guarda como una captura más una imagen de fuera, para editarla sin tocar la original."""
-    path, error, warning = _save_image(image, settings, "opened", log=log)
+    path, error, warning = _save_image(winapi.png_data(image), settings, "opened", log=log)
     if not path:
         return _fail("opened", error, "save_failed")
     outcome = CaptureOutcome(ok=True, kind="opened", label=config.KIND_LABELS["opened"], path=path,

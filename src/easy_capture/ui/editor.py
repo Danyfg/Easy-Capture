@@ -8,10 +8,10 @@ import os
 from functools import lru_cache
 
 from PIL import Image, ImageFilter
-from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QFont, QFontMetricsF, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap,
-    QRegion, QTransform,
+    QPolygonF, QRegion, QTransform,
 )
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMenu,
@@ -147,6 +147,9 @@ def resize_factor(old_wmul: float, new_wmul: float) -> float:
     """Cuánto cambia «size» al pasar de un grosor a otro (ver font_px_for)."""
     return (0.5 + 0.5 * new_wmul) / (0.5 + 0.5 * old_wmul)
 
+
+LONG_STROKE = 120  # puntos a partir de los que un trazo se pinta por tramos
+STROKE_PIECE = 50
 
 _pixel_cache: dict[tuple, QImage] = {}
 
@@ -327,13 +330,64 @@ def cover_region(ann: dict, image: QImage, kept: QRegion) -> QRegion:
     return whole - kept if ann.get("outside") else whole & ann_rect(ann).toAlignedRect()
 
 
-def paint_annotations(p: QPainter, annotations: list[dict], scale: float, line_w: float, image: QImage) -> None:
-    """Pinta todas las anotaciones en su orden, con el foco si lo hay."""
+def stroke_pieces(pts: list[tuple[float, float]]) -> list[QPainterPath]:
+    """Un trazo largo en tramos. De una pieza, Qt tarda muchísimo más cuando se cruza consigo mismo.
+
+    Cada tramo repite el último segmento del anterior, para que la unión quede redondeada."""
+    pieces = []
+    for start in range(0, max(1, len(pts) - 1), STROKE_PIECE):
+        part = pts[max(0, start - 1):start + STROKE_PIECE + 1]
+        path = QPainterPath(QPointF(*part[0]))
+        for x, y in part[1:]:
+            path.lineTo(x, y)
+        pieces.append(path)
+    return pieces
+
+
+def paint_long_marker(p: QPainter, pts: list[tuple[float, float]], pen: QPen, visible: QRectF) -> None:
+    """Marcador por tramos. Se pinta opaco en una capa y la transparencia se aplica al final,
+    para que no se acumule donde se cruza. `visible`: parte de la imagen que se ve."""
+    m = pen.widthF()
+    area = QPolygonF([QPointF(*pt) for pt in pts]).boundingRect().adjusted(-m, -m, m, m) & visible
+    if area.isEmpty():
+        return
+    to_screen = p.transform()
+    box = to_screen.mapRect(area).toAlignedRect()
+    # Múltiplos de 4: con cualquier escala de Windows (125 %, 150 %…) coincide con píxeles enteros
+    box.setTopLeft(QPoint(box.left() // 4 * 4, box.top() // 4 * 4))
+    dpr = p.device().devicePixelRatioF()
+    layer = QImage(math.ceil(box.width() * dpr), math.ceil(box.height() * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+    layer.setDevicePixelRatio(dpr)
+    layer.fill(0)
+    alpha = pen.color().alphaF()
+    solid = QPen(pen)
+    solid.setColor(QColor(pen.color().rgb()))
+    q = QPainter(layer)
+    q.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    q.translate(-box.topLeft())
+    q.setTransform(to_screen, True)
+    q.setPen(solid)
+    for path in stroke_pieces(pts):
+        q.drawPath(path)
+    q.end()
+    p.save()
+    p.resetTransform()
+    p.setOpacity(p.opacity() * alpha)
+    p.drawImage(box.topLeft(), layer)
+    p.restore()
+
+
+def paint_annotations(p: QPainter, annotations: list[dict], scale: float, line_w: float, image: QImage,
+                      visible: QRectF | None = None) -> None:
+    """Pinta todas las anotaciones en su orden, con el foco si lo hay.
+
+    `visible`: al pintar en pantalla, parte de la imagen que se ve; los trazos largos van
+    entonces por tramos, mucho más rápido. Sin él (imagen final), de una pieza."""
     spots = [ann_rect(a) for a in annotations if a["type"] == "spot"]
     kept = kept_region(annotations)
     if not spots:
         for ann in annotations:
-            paint_annotation(p, ann, scale, line_w, image, kept)
+            paint_annotation(p, ann, scale, line_w, image, kept, visible)
         return
     lit = QPainterPath()
     for r in spots:
@@ -346,7 +400,7 @@ def paint_annotations(p: QPainter, annotations: list[dict], scale: float, line_w
     p.fillPath(shade, SPOT_DIM)
     # Flechas, formas y textos no se oscurecen; lo tapado y las imágenes pegadas, sí
     for ann in annotations:
-        paint_annotation(p, ann, scale, line_w, image, kept)
+        paint_annotation(p, ann, scale, line_w, image, kept, visible)
         if ann["type"] in (*COVER_TYPES, "image"):
             p.save()
             p.setClipPath(shade, Qt.ClipOperation.IntersectClip)
@@ -360,7 +414,7 @@ def paint_annotations(p: QPainter, annotations: list[dict], scale: float, line_w
 
 
 def paint_annotation(p: QPainter, ann: dict, scale: float, line_w: float, image: QImage,
-                     kept: QRegion | None = None) -> None:
+                     kept: QRegion | None = None, visible: QRectF | None = None) -> None:
     """Pinta una anotación en coordenadas de imagen (el painter ya está escalado)."""
     color = QColor(ann.get("color", ANNOT_COLOR))
     wmul = float(ann.get("wmul", 1.0))
@@ -418,6 +472,12 @@ def paint_annotation(p: QPainter, ann: dict, scale: float, line_w: float, image:
             p.setBrush(color)
             p.drawEllipse(QPointF(pts[0][0], pts[0][1]), w / 2.0, w / 2.0)
             return
+        if visible is not None and len(pts) > LONG_STROKE:
+            seen = visible.adjusted(-w, -w, w, w)
+            for path in stroke_pieces(pts):
+                if path.controlPointRect().adjusted(-w, -w, w, w).intersects(seen):
+                    p.drawPath(path)
+            return
         path = QPainterPath()
         path.moveTo(pts[0][0], pts[0][1])
         for x, y in pts[1:]:
@@ -453,11 +513,15 @@ def paint_annotation(p: QPainter, ann: dict, scale: float, line_w: float, image:
             p.setBrush(color)
             p.drawEllipse(QPointF(*pts[0]), w / 2.0, w / 2.0)
             return
+        pen = QPen(color, w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
+        if visible is not None and len(pts) > LONG_STROKE:
+            paint_long_marker(p, pts, pen, visible)
+            return
         # Un solo trazo: la transparencia no se acumula donde se cruza consigo mismo
         path = QPainterPath(QPointF(*pts[0]))
         for x, y in pts[1:]:
             path.lineTo(x, y)
-        p.setPen(QPen(color, w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin))
+        p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(path)
     elif kind == "text":
@@ -1703,7 +1767,9 @@ class EditorCanvas(QWidget):
             shown.append(self._draft)
         if self._editing_ann is not None and self._edit_orig is None:
             shown.append(self._editing_ann)
-        paint_annotations(p, shown, self.scale, lw, self.image)
+        area = QRectF(event.rect()).translated(-self.offset)
+        visible = QRectF(area.topLeft() / self.scale, area.size() / self.scale)
+        paint_annotations(p, shown, self.scale, lw, self.image, visible)
         if self._hover is not None:
             erasing = self.tool == "eraser"
             pen = QPen(QColor("#FF5F6D" if erasing else "#5D7CFF"), 1.6, Qt.PenStyle.DashLine)
@@ -2422,7 +2488,7 @@ class EditorWindow(QWidget):
 
     def _save(self) -> None:
         flat = self._flat()
-        ok = flat.save(self.path, "PNG")
+        ok = flat.save(self.path, "PNG", 80)  # 80: poca compresión, sin perder calidad
         if not ok:
             dialogs.show_warning(self, "No se pudo guardar", f"No se pudo guardar la imagen en:\n{self.path}")
             return
